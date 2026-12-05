@@ -2,6 +2,7 @@ package com.hawaiipl.launcher
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -39,10 +40,17 @@ object AppRepository {
                 .mapNotNull { info ->
                     val ai = info.activityInfo ?: return@mapNotNull null
                     if (ai.packageName == selfPkg) return@mapNotNull null
+                    val suggested = when (ai.applicationInfo?.category) {
+                        ApplicationInfo.CATEGORY_GAME -> LauncherPrefs.CAT_GAMES
+                        ApplicationInfo.CATEGORY_SOCIAL -> LauncherPrefs.CAT_SOCIAL
+                        ApplicationInfo.CATEGORY_PRODUCTIVITY -> LauncherPrefs.CAT_PRODUCTIVITY
+                        else -> null
+                    }
                     AppEntry(
                         packageName = ai.packageName,
                         activityName = ai.name,
-                        label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { ai.packageName }
+                        label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { ai.packageName },
+                        suggestedCategory = suggested
                     )
                 }
                 .distinctBy { "${it.packageName}/${it.activityName}" }

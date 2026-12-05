@@ -8,11 +8,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
@@ -23,6 +25,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -33,6 +36,8 @@ class MainActivity : Activity() {
     private lateinit var prefs: LauncherPrefs
     private lateinit var searchInput: EditText
     private lateinit var settingsButton: Button
+    private lateinit var drawerContainer: LinearLayout
+    private lateinit var categoryChipsContainer: LinearLayout
     private lateinit var drawerRecycler: RecyclerView
     private lateinit var dockContainer: LinearLayout
     private lateinit var drawerToggleButton: Button
@@ -41,6 +46,7 @@ class MainActivity : Activity() {
     private var allApps: List<AppEntry> = emptyList()
     private var displayedApps: List<AppEntry> = emptyList()
     private var drawerOpen: Boolean = false
+    private var selectedCategory: String = CATEGORY_ALL
     private var appliedColumns: Int = -1
     private var appliedIconSizeDp: Int = -1
     private var appliedSort: String = ""
@@ -60,6 +66,8 @@ class MainActivity : Activity() {
         prefs = LauncherPrefs(this)
         searchInput = findViewById(R.id.searchInput)
         settingsButton = findViewById(R.id.settingsButton)
+        drawerContainer = findViewById(R.id.drawerContainer)
+        categoryChipsContainer = findViewById(R.id.categoryChipsContainer)
         drawerRecycler = findViewById(R.id.appDrawerRecycler)
         dockContainer = findViewById(R.id.dockContainer)
         drawerToggleButton = findViewById(R.id.drawerToggleButton)
@@ -116,6 +124,7 @@ class MainActivity : Activity() {
             registerReceiver(packageChangeReceiver, filter)
         }
 
+        refreshCategoryChips()
         applySettingsIfChanged()
         loadApps(forceReload = false)
     }
@@ -123,6 +132,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         applySettingsIfChanged()
+        refreshCategoryChips()
         refreshDock()
     }
 
@@ -180,7 +190,7 @@ class MainActivity : Activity() {
 
     private fun setDrawerVisible(visible: Boolean) {
         drawerOpen = visible
-        drawerRecycler.visibility = if (visible) View.VISIBLE else View.GONE
+        drawerContainer.visibility = if (visible) View.VISIBLE else View.GONE
         drawerToggleButton.setText(if (visible) R.string.close_drawer else R.string.all_apps)
         if (!visible) {
             if (searchInput.text.isNotEmpty()) {
@@ -188,16 +198,55 @@ class MainActivity : Activity() {
             }
             hideKeyboard()
         } else {
+            refreshCategoryChips()
             refreshDrawerList()
+        }
+    }
+
+    private fun refreshCategoryChips() {
+        categoryChipsContainer.removeAllViews()
+        val categories = listOf(CATEGORY_ALL) + prefs.getAllCategories()
+        if (!categories.contains(selectedCategory)) {
+            selectedCategory = CATEGORY_ALL
+        }
+
+        val hPad = dpToPx(12)
+        val vPad = dpToPx(6)
+        val marginEnd = dpToPx(6)
+
+        for (cat in categories) {
+            val isSelected = cat == selectedCategory
+            val chip = TextView(this).apply {
+                text = if (cat == CATEGORY_ALL) getString(R.string.category_all) else cat
+                textSize = 13f
+                setPadding(hPad, vPad, hPad, vPad)
+                setTextColor(if (isSelected) Color.BLACK else Color.WHITE)
+                setBackgroundColor(if (isSelected) Color.WHITE else Color.parseColor("#33FFFFFF"))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    this.marginEnd = marginEnd
+                }
+                setOnClickListener {
+                    if (selectedCategory != cat) {
+                        selectedCategory = cat
+                        refreshCategoryChips()
+                        refreshDrawerList()
+                    }
+                }
+            }
+            categoryChipsContainer.addView(chip)
         }
     }
 
     private fun refreshDrawerList() {
         val query = searchInput.text.toString().trim().lowercase()
-        val filtered = if (query.isEmpty()) {
-            allApps
-        } else {
-            allApps.filter { it.label.lowercase().contains(query) }
+        val filtered = allApps.filter { app ->
+            val matchesCategory = selectedCategory == CATEGORY_ALL ||
+                prefs.getEffectiveCategory(app) == selectedCategory
+            val matchesQuery = query.isEmpty() || app.label.lowercase().contains(query)
+            matchesCategory && matchesQuery
         }
 
         displayedApps = when (prefs.sortOrder) {
@@ -259,10 +308,18 @@ class MainActivity : Activity() {
     private fun showAppMenu(app: AppEntry) {
         val pinned = prefs.isPinned(app.packageName)
         val pinLabel = getString(if (pinned) R.string.menu_unpin_home else R.string.menu_pin_home)
+        val currentCat = prefs.getEffectiveCategory(app)
+        val catLabel = if (currentCat != null) {
+            "${getString(R.string.menu_set_category)} ($currentCat)"
+        } else {
+            getString(R.string.menu_set_category)
+        }
+
         val options = arrayOf(
             getString(R.string.menu_app_info),
             getString(R.string.menu_uninstall),
-            pinLabel
+            pinLabel,
+            catLabel
         )
 
         AlertDialog.Builder(this)
@@ -278,8 +335,55 @@ class MainActivity : Activity() {
                         }
                         refreshDock()
                     }
+                    3 -> showCategoryPicker(app)
                 }
             }
+            .show()
+    }
+
+    private fun showCategoryPicker(app: AppEntry) {
+        val categories = prefs.getAllCategories()
+        val items = (categories + listOf(
+            getString(R.string.category_add_new),
+            getString(R.string.category_none)
+        )).toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Category: ${app.label}")
+            .setItems(items) { _, which ->
+                when {
+                    which < categories.size -> {
+                        prefs.setCategoryOverride(app.packageName, categories[which])
+                        refreshDrawerList()
+                    }
+                    which == categories.size -> showNewCategoryDialog(app)
+                    else -> {
+                        prefs.setCategoryOverride(app.packageName, null)
+                        refreshDrawerList()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showNewCategoryDialog(app: AppEntry) {
+        val input = EditText(this).apply {
+            hint = "Category name"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("New category")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                val created = prefs.addCustomCategory(input.text.toString())
+                if (created != null) {
+                    prefs.setCategoryOverride(app.packageName, created)
+                    refreshCategoryChips()
+                    refreshDrawerList()
+                }
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -305,4 +409,8 @@ class MainActivity : Activity() {
     }
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val CATEGORY_ALL = "__ALL__"
+    }
 }

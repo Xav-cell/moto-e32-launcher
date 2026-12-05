@@ -1,7 +1,9 @@
 package com.hawaiipl.launcher
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Button
 import android.widget.RadioGroup
 
 class SettingsActivity : Activity() {
@@ -52,6 +54,11 @@ class SettingsActivity : Activity() {
                 R.id.sortMostUsed -> LauncherPrefs.SORT_MOST_USED
                 else -> LauncherPrefs.SORT_ALPHA
             }
+        }
+
+        findViewById<Button>(R.id.changeWallpaperButton).setOnClickListener {
+            val intent = Intent(Intent.ACTION_SET_WALLPAPER)
+            startActivity(Intent.createChooser(intent, getString(R.string.change_wallpaper)))
         }
     }
 }

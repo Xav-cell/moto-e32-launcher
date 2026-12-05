@@ -9,4 +9,9 @@
     <string name="menu_uninstall">Uninstall</string>
     <string name="menu_pin_home">Add to home screen</string>
     <string name="menu_unpin_home">Remove from home screen</string>
+    <string name="menu_set_category">Set category</string>
+    <string name="category_all">All</string>
+    <string name="category_none">None (Uncategorized)</string>
+    <string name="category_add_new">+ New category…</string>
+    <string name="change_wallpaper">Change wallpaper</string>
 </resources>
