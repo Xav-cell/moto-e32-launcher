@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hawaiipl Launcher</string>
+    <string name="settings_title">Launcher Settings</string>
+    <string name="search_hint">Search apps…</string>
+    <string name="all_apps">Apps</string>
+    <string name="close_drawer">Home</string>
+    <string name="menu_app_info">App info</string>
+    <string name="menu_uninstall">Uninstall</string>
+    <string name="menu_pin_home">Add to home screen</string>
+    <string name="menu_unpin_home">Remove from home screen</string>
+</resources>

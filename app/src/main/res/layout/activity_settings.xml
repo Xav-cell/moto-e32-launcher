@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Icon Size"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/iconSizeGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp">
+
+            <RadioButton
+                android:id="@+id/iconSmall"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Small (40dp)" />
+
+            <RadioButton
+                android:id="@+id/iconMedium"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Medium (48dp)" />
+
+            <RadioButton
+                android:id="@+id/iconLarge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Large (56dp)" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="App Drawer Layout"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/columnsGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp">
+
+            <RadioButton
+                android:id="@+id/cols1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="List (1 column)" />
+
+            <RadioButton
+                android:id="@+id/cols3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="3 columns" />
+
+            <RadioButton
+                android:id="@+id/cols4"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="4 columns" />
+
+            <RadioButton
+                android:id="@+id/cols5"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="5 columns" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="Sort Order"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/sortGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp">
+
+            <RadioButton
+                android:id="@+id/sortAlpha"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Alphabetical" />
+
+            <RadioButton
+                android:id="@+id/sortMostUsed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Most used" />
+        </RadioGroup>
+    </LinearLayout>
+</ScrollView>
