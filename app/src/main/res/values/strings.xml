@@ -14,4 +14,8 @@
     <string name="category_none">None (Uncategorized)</string>
     <string name="category_add_new">+ New category…</string>
     <string name="change_wallpaper">Change wallpaper</string>
+    <string name="game_boost_title">Game Boost (Shizuku)</string>
+    <string name="game_boost_desc">Lets the launcher free up RAM before opening an app tagged Games.</string>
+    <string name="enable_game_boost">Enable Game Boost</string>
+    <string name="game_boost_unavailable_toast">Game Boost unavailable — launching normally</string>
 </resources>

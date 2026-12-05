@@ -11,8 +11,8 @@ android {
         applicationId = "com.hawaiipl.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0-phase2"
+        versionCode = 3
+        versionName = "0.3.0-phase3"
     }
 
     signingConfigs {
@@ -56,4 +56,6 @@ android {
 
 dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

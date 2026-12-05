@@ -50,6 +50,8 @@ class MainActivity : Activity() {
     private var appliedColumns: Int = -1
     private var appliedIconSizeDp: Int = -1
     private var appliedSort: String = ""
+    private var boostUnavailableNotified: Boolean = false
+    private var isLaunchingGame: Boolean = false
 
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -291,6 +293,29 @@ class MainActivity : Activity() {
     }
 
     private fun launchApp(app: AppEntry) {
+        val isGame = prefs.getEffectiveCategory(app) == LauncherPrefs.CAT_GAMES
+        if (!isGame) {
+            startAppNow(app)
+            return
+        }
+
+        if (GameBooster.hasPermission()) {
+            if (isLaunchingGame) return
+            isLaunchingGame = true
+            GameBooster.boostAsync(this, app.packageName) {
+                isLaunchingGame = false
+                startAppNow(app)
+            }
+        } else {
+            if (!boostUnavailableNotified) {
+                boostUnavailableNotified = true
+                Toast.makeText(this, R.string.game_boost_unavailable_toast, Toast.LENGTH_SHORT).show()
+            }
+            startAppNow(app)
+        }
+    }
+
+    private fun startAppNow(app: AppEntry) {
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             component = ComponentName(app.packageName, app.activityName)
