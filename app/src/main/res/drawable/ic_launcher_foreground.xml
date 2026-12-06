@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle hardware traces inside adaptive safe zone -->
+    <path
+        android:pathData="M31.5,41 L25,37.2 M76.5,67 L83,70.8 M54,80 L54,86"
+        android:strokeWidth="1.8"
+        android:strokeColor="#1E5C38"
+        android:strokeLineCap="square" />
+
+    <!-- Unlocked hexagonal hardware shield (deliberate breach at upper-right) -->
+    <path
+        android:pathData="M76.5,49 L76.5,67 L54,80 L31.5,67 L31.5,41 L54,28 L65,34.4"
+        android:strokeWidth="3.6"
+        android:strokeColor="#00E676"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter" />
+
+    <!-- Detached unlock node at the breach -->
+    <path
+        android:fillColor="#F4FFF8"
+        android:pathData="M74.5,35.5 L79.5,35.5 L79.5,40.5 L74.5,40.5 Z" />
+
+    <!-- Root terminal chevron '>' -->
+    <path
+        android:pathData="M42,46 L52,54 L42,62"
+        android:strokeWidth="4.2"
+        android:strokeColor="#F4FFF8"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter" />
+
+    <!-- Active terminal cursor '_' -->
+    <path
+        android:pathData="M55.5,62 L66.5,62"
+        android:strokeWidth="4.2"
+        android:strokeColor="#00E676"
+        android:strokeLineCap="square" />
+</vector>
