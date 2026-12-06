@@ -1,6 +1,5 @@
 package com.hawaiipl.launcher
 
-import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -11,7 +10,6 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
 class AppGridAdapter(
-    private val pm: PackageManager,
     private val onAppClick: (AppEntry) -> Unit,
     private val onAppLongClick: (AppEntry) -> Unit
 ) : RecyclerView.Adapter<AppGridAdapter.AppViewHolder>() {
@@ -34,6 +32,7 @@ class AppGridAdapter(
 
     override fun onBindViewHolder(holder: AppViewHolder, position: Int) {
         val app = items[position]
+        val ctx = holder.itemView.context
         val res = holder.itemView.resources
 
         holder.root.orientation = if (isListMode) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -59,7 +58,7 @@ class AppGridAdapter(
         holder.label.layoutParams = labelParams
         holder.label.text = app.label
 
-        IconCache.loadIcon(pm, res, app.packageName, app.activityName, iconSizePx, holder.icon)
+        IconCache.loadIcon(ctx, app.packageName, app.activityName, iconSizePx, holder.icon)
 
         holder.itemView.setOnClickListener { onAppClick(app) }
         holder.itemView.setOnLongClickListener {

@@ -177,8 +177,9 @@ class SettingsActivity : Activity() {
             return
         }
 
+        val webByPkg = prefs.getWebShortcuts().associateBy { "${WebShortcut.WEB_PREFIX}${it.id}" }
         val resolved = hiddenPkgs.map { pkg ->
-            val label = try {
+            val label = webByPkg[pkg]?.label ?: try {
                 val ai = packageManager.getApplicationInfo(pkg, 0)
                 packageManager.getApplicationLabel(ai).toString()
             } catch (_: Exception) {

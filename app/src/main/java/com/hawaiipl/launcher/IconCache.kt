@@ -1,9 +1,9 @@
 package com.hawaiipl.launcher
 
 import android.content.ComponentName
-import android.content.pm.PackageManager
-import android.content.res.Resources
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
@@ -25,8 +25,7 @@ object IconCache {
     }
 
     fun loadIcon(
-        pm: PackageManager,
-        resources: Resources,
+        context: Context,
         packageName: String,
         activityName: String,
         sizePx: Int,
@@ -42,14 +41,36 @@ object IconCache {
         }
 
         target.setImageDrawable(null)
+        val appContext = context.applicationContext
+        val pm = appContext.packageManager
+        val resources = appContext.resources
+
         executor.execute {
             val drawable = try {
-                val raw = pm.getActivityIcon(ComponentName(packageName, activityName))
-                val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bitmap)
-                raw.setBounds(0, 0, sizePx, sizePx)
-                raw.draw(canvas)
-                BitmapDrawable(resources, bitmap)
+                if (packageName.startsWith(WebShortcut.WEB_PREFIX)) {
+                    val id = packageName.removePrefix(WebShortcut.WEB_PREFIX)
+                    val file = FaviconFetcher.faviconFile(appContext, id)
+                    val rawBmp = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+                    if (rawBmp != null) {
+                        val scaled = Bitmap.createScaledBitmap(rawBmp, sizePx, sizePx, true)
+                        if (scaled !== rawBmp) rawBmp.recycle()
+                        BitmapDrawable(resources, scaled)
+                    } else {
+                        val fallback = resources.getDrawable(android.R.drawable.ic_menu_compass, appContext.theme)
+                        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bitmap)
+                        fallback.setBounds(0, 0, sizePx, sizePx)
+                        fallback.draw(canvas)
+                        BitmapDrawable(resources, bitmap)
+                    }
+                } else {
+                    val raw = pm.getActivityIcon(ComponentName(packageName, activityName))
+                    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    raw.setBounds(0, 0, sizePx, sizePx)
+                    raw.draw(canvas)
+                    BitmapDrawable(resources, bitmap)
+                }
             } catch (_: Exception) {
                 null
             }

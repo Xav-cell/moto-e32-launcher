@@ -12,9 +12,11 @@
     <string name="menu_set_category">Set category</string>
     <string name="menu_hide_app">Hide from drawer</string>
     <string name="menu_unhide_app">Unhide</string>
+    <string name="menu_delete_shortcut">Delete shortcut</string>
     <string name="category_all">All</string>
     <string name="category_none">None (Uncategorized)</string>
     <string name="category_add_new">+ New category…</string>
+    <string name="add_website">+ Web</string>
     <string name="change_wallpaper">Change wallpaper</string>
     <string name="game_boost_title">Game Boost (Shizuku)</string>
     <string name="game_boost_desc">Lets the launcher free up RAM before opening an app tagged Games.</string>

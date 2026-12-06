@@ -22,6 +22,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,12 +39,13 @@ class MainActivity : Activity() {
     private lateinit var settingsButton: Button
     private lateinit var drawerContainer: LinearLayout
     private lateinit var categoryChipsContainer: LinearLayout
+    private lateinit var addWebsiteButton: Button
     private lateinit var drawerRecycler: RecyclerView
     private lateinit var dockContainer: LinearLayout
     private lateinit var drawerToggleButton: Button
     private lateinit var adapter: AppGridAdapter
 
-    private var allApps: List<AppEntry> = emptyList()
+    private var installedApps: List<AppEntry> = emptyList()
     private var displayedApps: List<AppEntry> = emptyList()
     private var drawerOpen: Boolean = false
     private var selectedCategory: String = CATEGORY_ALL
@@ -70,12 +72,12 @@ class MainActivity : Activity() {
         settingsButton = findViewById(R.id.settingsButton)
         drawerContainer = findViewById(R.id.drawerContainer)
         categoryChipsContainer = findViewById(R.id.categoryChipsContainer)
+        addWebsiteButton = findViewById(R.id.addWebsiteButton)
         drawerRecycler = findViewById(R.id.appDrawerRecycler)
         dockContainer = findViewById(R.id.dockContainer)
         drawerToggleButton = findViewById(R.id.drawerToggleButton)
 
         adapter = AppGridAdapter(
-            pm = packageManager,
             onAppClick = { launchApp(it) },
             onAppLongClick = { showAppMenu(it) }
         )
@@ -84,6 +86,10 @@ class MainActivity : Activity() {
 
         settingsButton.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
+        }
+
+        addWebsiteButton.setOnClickListener {
+            showAddWebsiteDialog()
         }
 
         drawerToggleButton.setOnClickListener {
@@ -162,9 +168,14 @@ class MainActivity : Activity() {
         // Intentionally do not call super.onBackPressed() on home screen
     }
 
+    private fun allEntries(): List<AppEntry> {
+        val webEntries = prefs.getWebShortcuts().map { it.toAppEntry() }
+        return if (webEntries.isEmpty()) installedApps else installedApps + webEntries
+    }
+
     private fun loadApps(forceReload: Boolean) {
         AppRepository.loadApps(this, forceReload) { apps ->
-            allApps = apps
+            installedApps = apps
             refreshDrawerList()
             refreshDock()
         }
@@ -247,7 +258,7 @@ class MainActivity : Activity() {
     private fun refreshDrawerList() {
         val query = searchInput.text.toString().trim().lowercase()
         val hidden = prefs.getHiddenPackages()
-        val filtered = allApps.filter { app ->
+        val filtered = allEntries().filter { app ->
             if (app.packageName in hidden) return@filter false
             val matchesCategory = selectedCategory == CATEGORY_ALL ||
                 prefs.getEffectiveCategory(app) == selectedCategory
@@ -272,12 +283,12 @@ class MainActivity : Activity() {
         val pinned = prefs.getPinnedPackages()
         if (pinned.isEmpty()) return
 
-        val appByPkg = allApps.associateBy { it.packageName }
+        val entryByPkg = allEntries().associateBy { it.packageName }
         val iconPx = dpToPx(44)
         val padPx = dpToPx(6)
 
         for (pkg in pinned) {
-            val app = appByPkg[pkg] ?: continue
+            val app = entryByPkg[pkg] ?: continue
             val iv = ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(iconPx + padPx * 2, iconPx + padPx * 2).apply {
                     gravity = Gravity.CENTER
@@ -291,12 +302,17 @@ class MainActivity : Activity() {
                     true
                 }
             }
-            IconCache.loadIcon(packageManager, resources, app.packageName, app.activityName, iconPx, iv)
+            IconCache.loadIcon(this, app.packageName, app.activityName, iconPx, iv)
             dockContainer.addView(iv)
         }
     }
 
     private fun launchApp(app: AppEntry) {
+        if (app.isWebShortcut) {
+            startWebShortcut(app)
+            return
+        }
+
         val isGame = prefs.getEffectiveCategory(app) == LauncherPrefs.CAT_GAMES
         if (!isGame) {
             startAppNow(app)
@@ -319,6 +335,17 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startWebShortcut(app: AppEntry) {
+        val url = app.webUrl ?: return
+        prefs.incrementLaunchCount(app.packageName)
+        val intent = Intent(this, WebShortcutActivity::class.java).apply {
+            putExtra(WebShortcutActivity.EXTRA_URL, url)
+            putExtra(WebShortcutActivity.EXTRA_ENABLE_JS, app.enableJs)
+        }
+        startActivity(intent)
+        setDrawerVisible(false)
+    }
+
     private fun startAppNow(app: AppEntry) {
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -334,6 +361,69 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showAddWebsiteDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = dpToPx(16)
+            setPadding(pad, pad, pad, 0)
+        }
+        val urlInput = EditText(this).apply {
+            hint = "URL (e.g. wikipedia.org)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+        }
+        val labelInput = EditText(this).apply {
+            hint = "Label (optional)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSingleLine(true)
+        }
+        val jsCheck = CheckBox(this).apply {
+            text = "Enable JavaScript (if site requires it)"
+            isChecked = false
+        }
+        container.addView(urlInput)
+        container.addView(labelInput)
+        container.addView(jsCheck)
+
+        AlertDialog.Builder(this)
+            .setTitle("Add website shortcut")
+            .setView(container)
+            .setPositiveButton("Add") { _, _ ->
+                var rawUrl = urlInput.text.toString().trim()
+                if (rawUrl.isEmpty()) {
+                    Toast.makeText(this, "Enter a URL", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (!rawUrl.startsWith("http://", ignoreCase = true) &&
+                    !rawUrl.startsWith("https://", ignoreCase = true)
+                ) {
+                    rawUrl = "https://$rawUrl"
+                }
+                val host = try {
+                    Uri.parse(rawUrl).host.orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (host.isBlank()) {
+                    Toast.makeText(this, "Invalid URL", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val label = labelInput.text.toString().trim()
+                    .ifEmpty { host.removePrefix("www.") }
+                val id = System.currentTimeMillis().toString()
+                val shortcut = WebShortcut(id, rawUrl, label, jsCheck.isChecked)
+                prefs.addWebShortcut(shortcut)
+                refreshDrawerList()
+                FaviconFetcher.fetchAsync(this, shortcut) {
+                    refreshDrawerList()
+                    refreshDock()
+                }
+                Toast.makeText(this, "Added $label", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showAppMenu(app: AppEntry) {
         val pinned = prefs.isPinned(app.packageName)
         val pinLabel = getString(if (pinned) R.string.menu_unpin_home else R.string.menu_pin_home)
@@ -345,6 +435,49 @@ class MainActivity : Activity() {
         }
         val hidden = prefs.isHidden(app.packageName)
         val hideLabel = getString(if (hidden) R.string.menu_unhide_app else R.string.menu_hide_app)
+
+        if (app.isWebShortcut) {
+            val options = arrayOf(
+                pinLabel,
+                catLabel,
+                hideLabel,
+                getString(R.string.menu_delete_shortcut)
+            )
+            AlertDialog.Builder(this)
+                .setTitle(app.label)
+                .setItems(options) { _, which ->
+                    when (which) {
+                        0 -> {
+                            val added = prefs.togglePinned(app.packageName)
+                            if (!pinned && !added) {
+                                Toast.makeText(this, "Dock is full (max ${LauncherPrefs.MAX_DOCK_ITEMS})", Toast.LENGTH_SHORT).show()
+                            }
+                            refreshDock()
+                        }
+                        1 -> showCategoryPicker(app)
+                        2 -> {
+                            val nowHidden = prefs.toggleHidden(app.packageName)
+                            Toast.makeText(
+                                this,
+                                if (nowHidden) "Hidden ${app.label} (unhide in Settings)" else "Restored ${app.label}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            refreshDrawerList()
+                        }
+                        3 -> {
+                            val id = app.packageName.removePrefix(WebShortcut.WEB_PREFIX)
+                            prefs.deleteWebShortcut(id)
+                            FaviconFetcher.deleteFavicon(this, id)
+                            IconCache.trim()
+                            refreshDrawerList()
+                            refreshDock()
+                            Toast.makeText(this, "Deleted ${app.label}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                .show()
+            return
+        }
 
         val options = arrayOf(
             getString(R.string.menu_app_info),

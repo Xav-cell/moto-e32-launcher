@@ -12,10 +12,12 @@ class LauncherPrefs(context: Context) {
 
     private var cachedCategoryMap: JSONObject? = null
     private var cachedCustomCategories: MutableList<String>? = null
+    private var cachedWebShortcuts: MutableList<WebShortcut>? = null
 
     fun invalidateCache() {
         cachedCategoryMap = null
         cachedCustomCategories = null
+        cachedWebShortcuts = null
     }
 
     var iconSizeDp: Int
@@ -37,6 +39,13 @@ class LauncherPrefs(context: Context) {
     }
 
     fun isPinned(packageName: String): Boolean = getPinnedPackages().contains(packageName)
+
+    fun removePinned(packageName: String) {
+        val list = getPinnedPackages().toMutableList()
+        if (list.remove(packageName)) {
+            prefs.edit().putString(KEY_PINNED, list.joinToString(",")).apply()
+        }
+    }
 
     fun togglePinned(packageName: String): Boolean {
         val list = getPinnedPackages().toMutableList()
@@ -132,6 +141,58 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putString(KEY_APP_CATEGORIES, map.toString()).apply()
     }
 
+    fun getWebShortcuts(): List<WebShortcut> {
+        cachedWebShortcuts?.let { return it.toList() }
+        val list = mutableListOf<WebShortcut>()
+        val raw = prefs.getString(KEY_WEB_SHORTCUTS, "[]") ?: "[]"
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val url = o.optString("url", "").trim()
+                val label = o.optString("label", "").trim()
+                val enableJs = o.optBoolean("enableJs", false)
+                if (id.isNotEmpty() && url.isNotEmpty() && label.isNotEmpty()) {
+                    list.add(WebShortcut(id, url, label, enableJs))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        cachedWebShortcuts = list
+        return list.toList()
+    }
+
+    fun addWebShortcut(shortcut: WebShortcut) {
+        val list = getWebShortcuts().toMutableList()
+        list.add(shortcut)
+        saveWebShortcuts(list)
+    }
+
+    fun deleteWebShortcut(id: String) {
+        val list = getWebShortcuts().toMutableList()
+        if (list.removeAll { it.id == id }) {
+            saveWebShortcuts(list)
+        }
+        val syntheticPkg = "${WebShortcut.WEB_PREFIX}$id"
+        removePinned(syntheticPkg)
+        setHidden(syntheticPkg, false)
+    }
+
+    private fun saveWebShortcuts(list: MutableList<WebShortcut>) {
+        cachedWebShortcuts = list
+        val arr = JSONArray()
+        for (s in list) {
+            arr.put(JSONObject().apply {
+                put("id", s.id)
+                put("url", s.url)
+                put("label", s.label)
+                put("enableJs", s.enableJs)
+            })
+        }
+        prefs.edit().putString(KEY_WEB_SHORTCUTS, arr.toString()).apply()
+    }
+
     fun exportToJson(): String {
         val root = JSONObject()
         root.put("schemaVersion", BACKUP_SCHEMA_VERSION)
@@ -143,13 +204,19 @@ class LauncherPrefs(context: Context) {
         root.put("customCategories", JSONArray(getCustomCategories()))
         root.put("appCategories", JSONObject(getCategoryMap().toString()))
         root.put("keepRunningPackages", JSONArray(DEFAULT_KEEP_RUNNING))
+        val webArr = JSONArray()
+        for (s in getWebShortcuts()) {
+            webArr.put(JSONObject().apply {
+                put("id", s.id)
+                put("url", s.url)
+                put("label", s.label)
+                put("enableJs", s.enableJs)
+            })
+        }
+        root.put("webShortcuts", webArr)
         return root.toString(2)
     }
 
-    /**
-     * Validates and applies a backup JSON string.
-     * Returns null on success, or an error message on failure.
-     */
     fun importFromJson(raw: String): String? {
         val root = try {
             JSONObject(raw)
@@ -216,6 +283,26 @@ class LauncherPrefs(context: Context) {
             }
         }
 
+        val webShortcutsArr = JSONArray()
+        val importedWeb = root.optJSONArray("webShortcuts")
+        if (importedWeb != null) {
+            for (i in 0 until importedWeb.length()) {
+                val o = importedWeb.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                val url = o.optString("url", "").trim()
+                val label = o.optString("label", "").trim()
+                val enableJs = o.optBoolean("enableJs", false)
+                if (id.isNotEmpty() && url.isNotEmpty() && label.isNotEmpty()) {
+                    webShortcutsArr.put(JSONObject().apply {
+                        put("id", id)
+                        put("url", url)
+                        put("label", label)
+                        put("enableJs", enableJs)
+                    })
+                }
+            }
+        }
+
         prefs.edit()
             .putInt(KEY_ICON_SIZE_DP, newIconSize)
             .putInt(KEY_GRID_COLUMNS, newColumns)
@@ -224,6 +311,7 @@ class LauncherPrefs(context: Context) {
             .putString(KEY_HIDDEN, hiddenSet.sorted().joinToString(","))
             .putString(KEY_CUSTOM_CATEGORIES, JSONArray(customCats).toString())
             .putString(KEY_APP_CATEGORIES, cleanCatMap.toString())
+            .putString(KEY_WEB_SHORTCUTS, webShortcutsArr.toString())
             .apply()
 
         invalidateCache()
@@ -252,6 +340,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_COUNT_PREFIX = "count_"
         private const val KEY_APP_CATEGORIES = "app_categories_json"
         private const val KEY_CUSTOM_CATEGORIES = "custom_categories_json"
+        private const val KEY_WEB_SHORTCUTS = "web_shortcuts_json"
         const val BACKUP_SCHEMA_VERSION = 1
         const val SORT_ALPHA = "alpha"
         const val SORT_MOST_USED = "most_used"
