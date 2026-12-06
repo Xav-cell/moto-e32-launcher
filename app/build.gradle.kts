@@ -11,8 +11,8 @@ android {
         applicationId = "com.hawaiipl.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.7.0-phase7"
+        versionCode = 10
+        versionName = "0.7.1-phase7"
     }
 
     signingConfigs {
