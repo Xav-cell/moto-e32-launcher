@@ -1,6 +1,7 @@
 package com.hawaiipl.launcher
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -21,6 +22,7 @@ class SettingsActivity : Activity() {
     private lateinit var sortGroup: RadioGroup
     private lateinit var gameBoostStatus: TextView
     private lateinit var enableGameBoostButton: Button
+    private lateinit var keepRunningContainer: LinearLayout
     private lateinit var hiddenAppsContainer: LinearLayout
     private var isBindingControls: Boolean = false
 
@@ -47,6 +49,7 @@ class SettingsActivity : Activity() {
         sortGroup = findViewById(R.id.sortGroup)
         gameBoostStatus = findViewById(R.id.gameBoostStatus)
         enableGameBoostButton = findViewById(R.id.enableGameBoostButton)
+        keepRunningContainer = findViewById(R.id.keepRunningContainer)
         hiddenAppsContainer = findViewById(R.id.hiddenAppsContainer)
 
         syncPreferenceControls()
@@ -102,6 +105,10 @@ class SettingsActivity : Activity() {
             updateGameBoostUi()
         }
 
+        findViewById<Button>(R.id.addKeepRunningButton).setOnClickListener {
+            showAddKeepRunningPicker()
+        }
+
         findViewById<Button>(R.id.exportSettingsButton).setOnClickListener {
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -124,12 +131,14 @@ class SettingsActivity : Activity() {
 
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         updateGameBoostUi()
+        refreshKeepRunningUi()
         refreshHiddenAppsUi()
     }
 
     override fun onResume() {
         super.onResume()
         updateGameBoostUi()
+        refreshKeepRunningUi()
         refreshHiddenAppsUi()
     }
 
@@ -169,10 +178,100 @@ class SettingsActivity : Activity() {
         isBindingControls = false
     }
 
+    private fun showAddKeepRunningPicker() {
+        val current = prefs.getKeepRunningPackages().toSet()
+        AppRepository.loadApps(this, forceReload = false) { apps ->
+            val candidates = apps
+                .distinctBy { it.packageName }
+                .filter { it.packageName !in current }
+                .sortedBy { it.label.lowercase() }
+
+            if (candidates.isEmpty()) {
+                Toast.makeText(this, "All apps are already exempted", Toast.LENGTH_SHORT).show()
+                return@loadApps
+            }
+
+            val labels = candidates.map { it.label }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Exempt app from Game Boost")
+                .setItems(labels) { _, which ->
+                    val chosen = candidates[which]
+                    prefs.addKeepRunningPackage(chosen.packageName)
+                    Toast.makeText(this, "Exempted ${chosen.label}", Toast.LENGTH_SHORT).show()
+                    refreshKeepRunningUi()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    private fun refreshKeepRunningUi() {
+        keepRunningContainer.removeAllViews()
+        val pkgs = prefs.getKeepRunningPackages()
+        if (pkgs.isEmpty()) {
+            val emptyView = TextView(this).apply {
+                text = getString(R.string.keep_running_empty)
+                textSize = 13f
+            }
+            keepRunningContainer.addView(emptyView)
+            return
+        }
+
+        val resolved = pkgs.map { pkg ->
+            val label = try {
+                val ai = packageManager.getApplicationInfo(pkg, 0)
+                packageManager.getApplicationLabel(ai).toString()
+            } catch (_: Exception) {
+                "$pkg (not installed)"
+            }
+            pkg to label
+        }.sortedBy { it.second.lowercase() }
+
+        for ((pkg, label) in resolved) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 6, 0, 6)
+            }
+            val labelView = TextView(this).apply {
+                text = label
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val removeBtn = Button(this).apply {
+                text = getString(R.string.remove)
+                setOnClickListener {
+                    prefs.removeKeepRunningPackage(pkg)
+                    Toast.makeText(this@SettingsActivity, "Removed $label", Toast.LENGTH_SHORT).show()
+                    refreshKeepRunningUi()
+                }
+            }
+            row.addView(labelView)
+            row.addView(removeBtn)
+            keepRunningContainer.addView(row)
+        }
+    }
+
     private fun refreshHiddenAppsUi() {
         hiddenAppsContainer.removeAllViews()
         val hiddenPkgs = prefs.getHiddenPackages()
-        if (hiddenPkgs.isEmpty()) {
+        val webByPkg = prefs.getWebShortcuts().associateBy { "${WebShortcut.WEB_PREFIX}${it.id}" }
+
+        val resolved = hiddenPkgs.mapNotNull { pkg ->
+            if (pkg.startsWith(WebShortcut.WEB_PREFIX)) {
+                val label = webByPkg[pkg]?.label ?: return@mapNotNull null
+                pkg to label
+            } else {
+                try {
+                    val ai = packageManager.getApplicationInfo(pkg, 0)
+                    pkg to packageManager.getApplicationLabel(ai).toString()
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                }
+            }
+        }.sortedBy { it.second.lowercase() }
+
+        if (resolved.isEmpty()) {
             val emptyView = TextView(this).apply {
                 text = getString(R.string.hidden_apps_empty)
                 textSize = 13f
@@ -180,17 +279,6 @@ class SettingsActivity : Activity() {
             hiddenAppsContainer.addView(emptyView)
             return
         }
-
-        val webByPkg = prefs.getWebShortcuts().associateBy { "${WebShortcut.WEB_PREFIX}${it.id}" }
-        val resolved = hiddenPkgs.map { pkg ->
-            val label = webByPkg[pkg]?.label ?: try {
-                val ai = packageManager.getApplicationInfo(pkg, 0)
-                packageManager.getApplicationLabel(ai).toString()
-            } catch (_: Exception) {
-                pkg
-            }
-            pkg to label
-        }.sortedBy { it.second.lowercase() }
 
         for ((pkg, label) in resolved) {
             val row = LinearLayout(this).apply {
@@ -240,6 +328,7 @@ class SettingsActivity : Activity() {
                 Toast.makeText(this, "Import failed: $err", Toast.LENGTH_LONG).show()
             } else {
                 syncPreferenceControls()
+                refreshKeepRunningUi()
                 refreshHiddenAppsUi()
                 Toast.makeText(this, "Settings restored", Toast.LENGTH_SHORT).show()
             }

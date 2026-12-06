@@ -38,11 +38,6 @@ object GameBooster {
         "com.mediatek.telephony"
     )
 
-    private val KEEP_RUNNING = setOf(
-        "com.whatsapp",
-        "org.telegram.messenger"
-    )
-
     fun isShizukuRunning(): Boolean {
         return try {
             Shizuku.pingBinder()
@@ -72,8 +67,9 @@ object GameBooster {
     }
 
     /**
-     * Force-stops all other non-system packages not in NEVER_TOUCH / KEEP_RUNNING,
-     * trims caches via `pm trim-caches 2G`, then invokes [onComplete] on the main thread.
+     * Force-stops all other non-system packages not in NEVER_TOUCH or the user's
+     * LauncherPrefs keep-running exemption list, trims caches via `pm trim-caches 2G`,
+     * then invokes [onComplete] on the main thread.
      *
      * Note: Uses Shizuku.newProcess via reflection (marked private/legacy in Shizuku-API 13.1.5).
      * Known future migration point: switch to Shizuku UserService (AIDL) if newProcess is removed.
@@ -83,6 +79,7 @@ object GameBooster {
         executor.execute {
             try {
                 if (hasPermission()) {
+                    val keepRunning = LauncherPrefs(appContext).getKeepRunningPackages().toSet()
                     val pm = appContext.packageManager
                     val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
@@ -98,7 +95,7 @@ object GameBooster {
                         .filter { pkg ->
                             pkg != targetPackage &&
                                 pkg !in NEVER_TOUCH &&
-                                pkg !in KEEP_RUNNING &&
+                                pkg !in keepRunning &&
                                 safePkgRegex.matches(pkg)
                         }
                         .toList()

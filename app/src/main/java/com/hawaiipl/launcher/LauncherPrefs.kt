@@ -13,11 +13,13 @@ class LauncherPrefs(context: Context) {
     private var cachedCategoryMap: JSONObject? = null
     private var cachedCustomCategories: MutableList<String>? = null
     private var cachedWebShortcuts: MutableList<WebShortcut>? = null
+    private var cachedKeepRunning: MutableList<String>? = null
 
     fun invalidateCache() {
         cachedCategoryMap = null
         cachedCustomCategories = null
         cachedWebShortcuts = null
+        cachedKeepRunning = null
     }
 
     var iconSizeDp: Int
@@ -82,6 +84,51 @@ class LauncherPrefs(context: Context) {
         val nowHidden = !isHidden(packageName)
         setHidden(packageName, nowHidden)
         return nowHidden
+    }
+
+    fun getKeepRunningPackages(): List<String> {
+        cachedKeepRunning?.let { return it.toList() }
+        if (!prefs.contains(KEY_KEEP_RUNNING)) {
+            val seeded = DEFAULT_KEEP_RUNNING.toMutableList()
+            saveKeepRunningPackages(seeded)
+            return seeded.toList()
+        }
+        val list = mutableListOf<String>()
+        val raw = prefs.getString(KEY_KEEP_RUNNING, "[]") ?: "[]"
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val pkg = arr.optString(i, "").trim()
+                if (pkg.isNotEmpty() && pkg !in list) list.add(pkg)
+            }
+        } catch (_: Exception) {
+        }
+        cachedKeepRunning = list
+        return list.toList()
+    }
+
+    fun addKeepRunningPackage(packageName: String) {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return
+        val list = getKeepRunningPackages().toMutableList()
+        if (pkg !in list) {
+            list.add(pkg)
+            saveKeepRunningPackages(list)
+        }
+    }
+
+    fun removeKeepRunningPackage(packageName: String) {
+        val list = getKeepRunningPackages().toMutableList()
+        if (list.remove(packageName)) {
+            saveKeepRunningPackages(list)
+        }
+    }
+
+    private fun saveKeepRunningPackages(list: MutableList<String>) {
+        cachedKeepRunning = list
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_KEEP_RUNNING, arr.toString()).apply()
     }
 
     fun getLaunchCount(packageName: String): Int =
@@ -203,7 +250,7 @@ class LauncherPrefs(context: Context) {
         root.put("hiddenPackages", JSONArray(getHiddenPackages().sorted()))
         root.put("customCategories", JSONArray(getCustomCategories()))
         root.put("appCategories", JSONObject(getCategoryMap().toString()))
-        root.put("keepRunningPackages", JSONArray(DEFAULT_KEEP_RUNNING))
+        root.put("keepRunningPackages", JSONArray(getKeepRunningPackages()))
         val webArr = JSONArray()
         for (s in getWebShortcuts()) {
             webArr.put(JSONObject().apply {
@@ -283,6 +330,18 @@ class LauncherPrefs(context: Context) {
             }
         }
 
+        val keepRunningList = mutableListOf<String>()
+        val importedKeepRunning = root.optJSONArray("keepRunningPackages")
+        val hasKeepRunning = importedKeepRunning != null
+        if (importedKeepRunning != null) {
+            for (i in 0 until importedKeepRunning.length()) {
+                val v = importedKeepRunning.optString(i, "").trim()
+                if (v.isNotEmpty() && v !in keepRunningList) {
+                    keepRunningList.add(v)
+                }
+            }
+        }
+
         val webShortcutsArr = JSONArray()
         val importedWeb = root.optJSONArray("webShortcuts")
         if (importedWeb != null) {
@@ -303,7 +362,7 @@ class LauncherPrefs(context: Context) {
             }
         }
 
-        prefs.edit()
+        val editor = prefs.edit()
             .putInt(KEY_ICON_SIZE_DP, newIconSize)
             .putInt(KEY_GRID_COLUMNS, newColumns)
             .putString(KEY_SORT_ORDER, newSort)
@@ -312,7 +371,11 @@ class LauncherPrefs(context: Context) {
             .putString(KEY_CUSTOM_CATEGORIES, JSONArray(customCats).toString())
             .putString(KEY_APP_CATEGORIES, cleanCatMap.toString())
             .putString(KEY_WEB_SHORTCUTS, webShortcutsArr.toString())
-            .apply()
+
+        if (hasKeepRunning) {
+            editor.putString(KEY_KEEP_RUNNING, JSONArray(keepRunningList).toString())
+        }
+        editor.apply()
 
         invalidateCache()
         return null
@@ -337,6 +400,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_SORT_ORDER = "sort_order"
         private const val KEY_PINNED = "pinned_packages"
         private const val KEY_HIDDEN = "hidden_packages"
+        private const val KEY_KEEP_RUNNING = "keep_running_packages"
         private const val KEY_COUNT_PREFIX = "count_"
         private const val KEY_APP_CATEGORIES = "app_categories_json"
         private const val KEY_CUSTOM_CATEGORIES = "custom_categories_json"

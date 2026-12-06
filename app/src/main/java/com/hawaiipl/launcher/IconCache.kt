@@ -86,6 +86,15 @@ object IconCache {
         }
     }
 
+    fun evict(packageName: String) {
+        val prefix = "$packageName/"
+        for (key in cache.snapshot().keys) {
+            if (key.startsWith(prefix)) {
+                cache.remove(key)
+            }
+        }
+    }
+
     fun trim() {
         cache.evictAll()
     }

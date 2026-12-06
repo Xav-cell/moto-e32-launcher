@@ -26,6 +26,11 @@
     <string name="game_boost_desc">Lets the launcher free up RAM before opening an app tagged Games.</string>
     <string name="enable_game_boost">Enable Game Boost</string>
     <string name="game_boost_unavailable_toast">Game Boost unavailable — launching normally</string>
+    <string name="keep_running_title">Game Boost exemptions</string>
+    <string name="keep_running_desc">Apps kept running when Game Boost frees RAM.</string>
+    <string name="keep_running_empty">No exempted apps</string>
+    <string name="add_app">+ Add app</string>
+    <string name="remove">Remove</string>
     <string name="hidden_apps_title">Hidden apps</string>
     <string name="hidden_apps_empty">No hidden apps</string>
     <string name="backup_title">Backup &amp; Restore</string>

@@ -480,7 +480,7 @@ class MainActivity : Activity() {
                             val id = app.packageName.removePrefix(WebShortcut.WEB_PREFIX)
                             prefs.deleteWebShortcut(id)
                             FaviconFetcher.deleteFavicon(this, id)
-                            IconCache.trim()
+                            IconCache.evict(app.packageName)
                             refreshDrawerList()
                             refreshDock()
                             Toast.makeText(this, "Deleted ${app.label}", Toast.LENGTH_SHORT).show()

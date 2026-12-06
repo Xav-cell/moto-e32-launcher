@@ -78,7 +78,7 @@ object FaviconFetcher {
                     }
                     if (scaled !== decoded) decoded.recycle()
                     scaled.recycle()
-                    IconCache.trim()
+                    IconCache.evict("${WebShortcut.WEB_PREFIX}${shortcut.id}")
                     mainHandler.post { onSaved() }
                 } catch (_: Exception) {
                 }
