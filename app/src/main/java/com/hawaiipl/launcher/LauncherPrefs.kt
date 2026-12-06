@@ -13,6 +13,11 @@ class LauncherPrefs(context: Context) {
     private var cachedCategoryMap: JSONObject? = null
     private var cachedCustomCategories: MutableList<String>? = null
 
+    fun invalidateCache() {
+        cachedCategoryMap = null
+        cachedCustomCategories = null
+    }
+
     var iconSizeDp: Int
         get() = prefs.getInt(KEY_ICON_SIZE_DP, 48)
         set(value) = prefs.edit().putInt(KEY_ICON_SIZE_DP, value).apply()
@@ -48,6 +53,26 @@ class LauncherPrefs(context: Context) {
         }
         prefs.edit().putString(KEY_PINNED, list.joinToString(",")).apply()
         return added
+    }
+
+    fun getHiddenPackages(): Set<String> {
+        val raw = prefs.getString(KEY_HIDDEN, "") ?: ""
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").filter { it.isNotBlank() }.toSet()
+    }
+
+    fun isHidden(packageName: String): Boolean = getHiddenPackages().contains(packageName)
+
+    fun setHidden(packageName: String, hidden: Boolean) {
+        val set = getHiddenPackages().toMutableSet()
+        if (hidden) set.add(packageName) else set.remove(packageName)
+        prefs.edit().putString(KEY_HIDDEN, set.sorted().joinToString(",")).apply()
+    }
+
+    fun toggleHidden(packageName: String): Boolean {
+        val nowHidden = !isHidden(packageName)
+        setHidden(packageName, nowHidden)
+        return nowHidden
     }
 
     fun getLaunchCount(packageName: String): Int =
@@ -107,6 +132,104 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putString(KEY_APP_CATEGORIES, map.toString()).apply()
     }
 
+    fun exportToJson(): String {
+        val root = JSONObject()
+        root.put("schemaVersion", BACKUP_SCHEMA_VERSION)
+        root.put("iconSizeDp", iconSizeDp)
+        root.put("gridColumns", gridColumns)
+        root.put("sortOrder", sortOrder)
+        root.put("pinnedPackages", JSONArray(getPinnedPackages()))
+        root.put("hiddenPackages", JSONArray(getHiddenPackages().sorted()))
+        root.put("customCategories", JSONArray(getCustomCategories()))
+        root.put("appCategories", JSONObject(getCategoryMap().toString()))
+        root.put("keepRunningPackages", JSONArray(DEFAULT_KEEP_RUNNING))
+        return root.toString(2)
+    }
+
+    /**
+     * Validates and applies a backup JSON string.
+     * Returns null on success, or an error message on failure.
+     */
+    fun importFromJson(raw: String): String? {
+        val root = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            return "Invalid JSON file"
+        }
+
+        val version = root.optInt("schemaVersion", -1)
+        if (version != BACKUP_SCHEMA_VERSION) {
+            return "Unsupported backup version (expected $BACKUP_SCHEMA_VERSION)"
+        }
+
+        val newIconSize = root.optInt("iconSizeDp", -1)
+        if (newIconSize !in setOf(40, 48, 56)) {
+            return "Invalid iconSizeDp in backup"
+        }
+
+        val newColumns = root.optInt("gridColumns", -1)
+        if (newColumns !in setOf(1, 3, 4, 5)) {
+            return "Invalid gridColumns in backup"
+        }
+
+        val newSort = root.optString("sortOrder", "")
+        if (newSort !in setOf(SORT_ALPHA, SORT_MOST_USED)) {
+            return "Invalid sortOrder in backup"
+        }
+
+        val pinnedArr = root.optJSONArray("pinnedPackages") ?: return "Missing pinnedPackages"
+        val hiddenArr = root.optJSONArray("hiddenPackages") ?: return "Missing hiddenPackages"
+        val customCatArr = root.optJSONArray("customCategories") ?: return "Missing customCategories"
+        val appCatObj = root.optJSONObject("appCategories") ?: return "Missing appCategories"
+
+        val pinnedList = mutableListOf<String>()
+        for (i in 0 until pinnedArr.length()) {
+            val v = pinnedArr.optString(i, "").trim()
+            if (v.isNotEmpty() && v !in pinnedList && pinnedList.size < MAX_DOCK_ITEMS) {
+                pinnedList.add(v)
+            }
+        }
+
+        val hiddenSet = mutableSetOf<String>()
+        for (i in 0 until hiddenArr.length()) {
+            val v = hiddenArr.optString(i, "").trim()
+            if (v.isNotEmpty()) hiddenSet.add(v)
+        }
+
+        val customCats = mutableListOf<String>()
+        for (i in 0 until customCatArr.length()) {
+            val v = customCatArr.optString(i, "").trim()
+            val dupDefault = DEFAULT_CATEGORIES.any { it.equals(v, ignoreCase = true) }
+            val dupCustom = customCats.any { it.equals(v, ignoreCase = true) }
+            if (v.isNotEmpty() && !dupDefault && !dupCustom) {
+                customCats.add(v)
+            }
+        }
+
+        val cleanCatMap = JSONObject()
+        val keys = appCatObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next().trim()
+            val value = appCatObj.opt(k)
+            if (k.isNotEmpty() && value is String) {
+                cleanCatMap.put(k, value.trim())
+            }
+        }
+
+        prefs.edit()
+            .putInt(KEY_ICON_SIZE_DP, newIconSize)
+            .putInt(KEY_GRID_COLUMNS, newColumns)
+            .putString(KEY_SORT_ORDER, newSort)
+            .putString(KEY_PINNED, pinnedList.joinToString(","))
+            .putString(KEY_HIDDEN, hiddenSet.sorted().joinToString(","))
+            .putString(KEY_CUSTOM_CATEGORIES, JSONArray(customCats).toString())
+            .putString(KEY_APP_CATEGORIES, cleanCatMap.toString())
+            .apply()
+
+        invalidateCache()
+        return null
+    }
+
     private fun getCategoryMap(): JSONObject {
         cachedCategoryMap?.let { return it }
         val raw = prefs.getString(KEY_APP_CATEGORIES, "{}") ?: "{}"
@@ -125,9 +248,11 @@ class LauncherPrefs(context: Context) {
         private const val KEY_GRID_COLUMNS = "grid_columns"
         private const val KEY_SORT_ORDER = "sort_order"
         private const val KEY_PINNED = "pinned_packages"
+        private const val KEY_HIDDEN = "hidden_packages"
         private const val KEY_COUNT_PREFIX = "count_"
         private const val KEY_APP_CATEGORIES = "app_categories_json"
         private const val KEY_CUSTOM_CATEGORIES = "custom_categories_json"
+        const val BACKUP_SCHEMA_VERSION = 1
         const val SORT_ALPHA = "alpha"
         const val SORT_MOST_USED = "most_used"
         const val MAX_DOCK_ITEMS = 5
@@ -135,5 +260,6 @@ class LauncherPrefs(context: Context) {
         const val CAT_SOCIAL = "Social"
         const val CAT_PRODUCTIVITY = "Productivity"
         val DEFAULT_CATEGORIES = listOf(CAT_GAMES, CAT_SOCIAL, CAT_PRODUCTIVITY)
+        val DEFAULT_KEEP_RUNNING = listOf("com.whatsapp", "org.telegram.messenger")
     }
 }

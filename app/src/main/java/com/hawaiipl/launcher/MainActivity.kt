@@ -133,8 +133,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        prefs.invalidateCache()
         applySettingsIfChanged()
         refreshCategoryChips()
+        refreshDrawerList()
         refreshDock()
     }
 
@@ -244,7 +246,9 @@ class MainActivity : Activity() {
 
     private fun refreshDrawerList() {
         val query = searchInput.text.toString().trim().lowercase()
+        val hidden = prefs.getHiddenPackages()
         val filtered = allApps.filter { app ->
+            if (app.packageName in hidden) return@filter false
             val matchesCategory = selectedCategory == CATEGORY_ALL ||
                 prefs.getEffectiveCategory(app) == selectedCategory
             val matchesQuery = query.isEmpty() || app.label.lowercase().contains(query)
@@ -339,12 +343,15 @@ class MainActivity : Activity() {
         } else {
             getString(R.string.menu_set_category)
         }
+        val hidden = prefs.isHidden(app.packageName)
+        val hideLabel = getString(if (hidden) R.string.menu_unhide_app else R.string.menu_hide_app)
 
         val options = arrayOf(
             getString(R.string.menu_app_info),
             getString(R.string.menu_uninstall),
             pinLabel,
-            catLabel
+            catLabel,
+            hideLabel
         )
 
         AlertDialog.Builder(this)
@@ -361,6 +368,16 @@ class MainActivity : Activity() {
                         refreshDock()
                     }
                     3 -> showCategoryPicker(app)
+                    4 -> {
+                        val nowHidden = prefs.toggleHidden(app.packageName)
+                        val msg = if (nowHidden) {
+                            "Hidden ${app.label} (unhide in Settings)"
+                        } else {
+                            "Restored ${app.label}"
+                        }
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        refreshDrawerList()
+                    }
                 }
             }
             .show()

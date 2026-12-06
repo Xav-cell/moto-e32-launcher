@@ -10,6 +10,8 @@
     <string name="menu_pin_home">Add to home screen</string>
     <string name="menu_unpin_home">Remove from home screen</string>
     <string name="menu_set_category">Set category</string>
+    <string name="menu_hide_app">Hide from drawer</string>
+    <string name="menu_unhide_app">Unhide</string>
     <string name="category_all">All</string>
     <string name="category_none">None (Uncategorized)</string>
     <string name="category_add_new">+ New category…</string>
@@ -18,4 +20,9 @@
     <string name="game_boost_desc">Lets the launcher free up RAM before opening an app tagged Games.</string>
     <string name="enable_game_boost">Enable Game Boost</string>
     <string name="game_boost_unavailable_toast">Game Boost unavailable — launching normally</string>
+    <string name="hidden_apps_title">Hidden apps</string>
+    <string name="hidden_apps_empty">No hidden apps</string>
+    <string name="backup_title">Backup &amp; Restore</string>
+    <string name="export_settings">Export settings</string>
+    <string name="import_settings">Import settings</string>
 </resources>
