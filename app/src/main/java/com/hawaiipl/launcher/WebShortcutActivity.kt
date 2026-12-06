@@ -3,9 +3,9 @@ package com.hawaiipl.launcher
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -33,6 +33,7 @@ class WebShortcutActivity : Activity() {
         wv.settings.apply {
             javaScriptEnabled = enableJs
             domStorageEnabled = enableJs
+            cacheMode = WebSettings.LOAD_DEFAULT
             builtInZoomControls = false
             displayZoomControls = false
             allowFileAccess = false

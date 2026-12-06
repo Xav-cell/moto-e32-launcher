@@ -378,12 +378,18 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val jsCheck = CheckBox(this).apply {
-            text = "Enable JavaScript (if site requires it)"
-            isChecked = false
+            text = "Enable JavaScript"
+            isChecked = true
+        }
+        val jsHelper = TextView(this).apply {
+            text = "Enable for most web apps — required for offline support."
+            textSize = 12f
+            setPadding(dpToPx(8), 0, dpToPx(8), dpToPx(4))
         }
         container.addView(urlInput)
         container.addView(labelInput)
         container.addView(jsCheck)
+        container.addView(jsHelper)
 
         AlertDialog.Builder(this)
             .setTitle("Add website shortcut")
