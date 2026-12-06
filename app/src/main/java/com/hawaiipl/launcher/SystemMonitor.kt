@@ -11,92 +11,34 @@ import android.os.StatFs
 import java.io.File
 import java.util.Locale
 
-data class BasicSystemStats(
+data class SystemStats(
     val batterySummary: String,
     val thermalStatus: String,
     val ramSummary: String,
     val storageSummary: String,
-    val cpuUsageSummary: String
-)
-
-data class ShizukuSystemStats(
-    val available: Boolean,
-    val cpuCoresText: String,
-    val thermalZonesText: String
+    val cpuUsageSummary: String,
+    val cpuCoresSummary: String
 )
 
 object SystemMonitor {
 
     private var prevCpuTotal: Long = -1L
     private var prevCpuIdle: Long = -1L
-
-    private const val SHIZUKU_MONITOR_SCRIPT =
-        "echo '===CPU==='\n" +
-        "for d in /sys/devices/system/cpu/cpu[0-9]*; do\n" +
-        "  c=\$(basename \"\$d\")\n" +
-        "  cur=\$(cat \"\$d/cpufreq/scaling_cur_freq\" 2>/dev/null)\n" +
-        "  max=\$(cat \"\$d/cpufreq/cpuinfo_max_freq\" 2>/dev/null)\n" +
-        "  gov=\$(cat \"\$d/cpufreq/scaling_governor\" 2>/dev/null)\n" +
-        "  [ -n \"\$cur\$max\$gov\" ] && echo \"\$c|\$cur|\$max|\$gov\"\n" +
-        "done\n" +
-        "echo '===THERMAL==='\n" +
-        "for z in /sys/class/thermal/thermal_zone*; do\n" +
-        "  t=\$(cat \"\$z/type\" 2>/dev/null)\n" +
-        "  v=\$(cat \"\$z/temp\" 2>/dev/null)\n" +
-        "  [ -n \"\$t\" ] && [ -n \"\$v\" ] && echo \"\$t|\$v\"\n" +
-        "done\n"
+    private val cpuDirRegex = Regex("^cpu(\\d+)$")
 
     fun resetCpuSample() {
         prevCpuTotal = -1L
         prevCpuIdle = -1L
     }
 
-    fun readBasicStats(context: Context): BasicSystemStats {
-        return BasicSystemStats(
+    fun readStats(context: Context): SystemStats {
+        return SystemStats(
             batterySummary = readBattery(context),
             thermalStatus = readThermalStatus(context),
             ramSummary = readRam(),
             storageSummary = readStorage(),
-            cpuUsageSummary = readAggregateCpu()
-        )
-    }
-
-    fun readShizukuStats(): ShizukuSystemStats {
-        if (!GameBooster.hasPermission()) {
-            val msg = "Shizuku not available"
-            return ShizukuSystemStats(
-                available = false,
-                cpuCoresText = msg,
-                thermalZonesText = msg
-            )
-        }
-
-        val raw = GameBooster.runShellOutput(SHIZUKU_MONITOR_SCRIPT, timeoutSeconds = 3L)
-            ?: return ShizukuSystemStats(
-                available = false,
-                cpuCoresText = "Shizuku not available",
-                thermalZonesText = "Shizuku not available"
-            )
-
-        val cpuLines = mutableListOf<String>()
-        val thermalLines = mutableListOf<String>()
-        var section = ""
-
-        for (line in raw.lineSequence()) {
-            val trimmed = line.trim()
-            when {
-                trimmed == "===CPU===" -> section = "CPU"
-                trimmed == "===THERMAL===" -> section = "THERMAL"
-                trimmed.isEmpty() -> continue
-                section == "CPU" -> formatCpuLine(trimmed)?.let { cpuLines.add(it) }
-                section == "THERMAL" -> formatThermalLine(trimmed)?.let { thermalLines.add(it) }
-            }
-        }
-
-        return ShizukuSystemStats(
-            available = true,
-            cpuCoresText = if (cpuLines.isEmpty()) "No per-core cpufreq entries found" else cpuLines.joinToString("\n"),
-            thermalZonesText = if (thermalLines.isEmpty()) "No readable thermal zones found" else thermalLines.joinToString("\n")
+            cpuUsageSummary = readAggregateCpu(),
+            cpuCoresSummary = readPerCoreFrequencies()
         )
     }
 
@@ -157,7 +99,7 @@ object SystemMonitor {
 
         return buildString {
             append("Level: ").append(if (pct >= 0) "$pct%" else "N/A").append(" ($status, $plugged)\n")
-            append("Health: ").append(health).append(" | Temp: ").append(tempStr).append(" | ").append(voltStr)
+            append("Battery temp: ").append(tempStr).append(" | Health: ").append(health).append(" | ").append(voltStr)
         }
     }
 
@@ -254,27 +196,52 @@ object SystemMonitor {
             prevCpuIdle = idle
             result
         } catch (_: Exception) {
-            "Unavailable (restricted by Android)"
+            "Unavailable"
         }
     }
 
-    private fun formatCpuLine(raw: String): String? {
-        val parts = raw.split("|")
-        if (parts.size < 4) return null
-        val core = parts[0].trim()
-        val curMhz = parts[1].trim().toLongOrNull()?.let { "${it / 1000} MHz" } ?: "offline"
-        val maxMhz = parts[2].trim().toLongOrNull()?.let { "${it / 1000} MHz" } ?: "?"
-        val gov = parts[3].trim().ifEmpty { "?" }
-        return String.format(Locale.US, "%-5s %8s / %-8s [%s]", core, curMhz, maxMhz, gov)
+    private fun readPerCoreFrequencies(): String {
+        val cpuRoot = File("/sys/devices/system/cpu")
+        val coreIndices = try {
+            cpuRoot.listFiles()
+                ?.mapNotNull { dir ->
+                    val match = cpuDirRegex.matchEntire(dir.name)
+                    if (dir.isDirectory && match != null) match.groupValues[1].toIntOrNull() else null
+                }
+                ?.sorted()
+                ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val indices = if (coreIndices.isNotEmpty()) {
+            coreIndices
+        } else {
+            (0 until Runtime.getRuntime().availableProcessors()).toList()
+        }
+
+        if (indices.isEmpty()) return "N/A"
+
+        val lines = indices.map { idx ->
+            val curKhz = readSysLong("/sys/devices/system/cpu/cpu$idx/cpufreq/scaling_cur_freq")
+            val maxKhz = readSysLong("/sys/devices/system/cpu/cpu$idx/cpufreq/cpuinfo_max_freq")
+            when {
+                curKhz != null && maxKhz != null ->
+                    String.format(Locale.US, "cpu%-2d %4d / %4d MHz", idx, curKhz / 1000L, maxKhz / 1000L)
+                curKhz != null ->
+                    String.format(Locale.US, "cpu%-2d %4d MHz", idx, curKhz / 1000L)
+                else ->
+                    String.format(Locale.US, "cpu%-2d N/A", idx)
+            }
+        }
+        return lines.joinToString("\n")
     }
 
-    private fun formatThermalLine(raw: String): String? {
-        val parts = raw.split("|")
-        if (parts.size < 2) return null
-        val name = parts[0].trim()
-        val rawVal = parts[1].trim().toDoubleOrNull() ?: return null
-        val tempC = if (kotlin.math.abs(rawVal) > 1000.0) rawVal / 1000.0 else rawVal
-        if (tempC <= -40.0 || tempC >= 150.0 || tempC == 0.0) return null
-        return String.format(Locale.US, "%-20s %5.1f °C", name.take(20), tempC)
+    private fun readSysLong(path: String): Long? {
+        return try {
+            File(path).readText().trim().toLongOrNull()
+        } catch (_: Exception) {
+            null
+        }
     }
 }

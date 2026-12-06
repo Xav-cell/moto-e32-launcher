@@ -120,36 +120,7 @@ object GameBooster {
         }
     }
 
-    /**
-     * Shared Shizuku shell runner reused by Phase 6 System Monitor (no duplicate Shizuku plumbing).
-     * Must be called on a background thread. Returns stdout text, or null if Shizuku is unavailable.
-     */
-    fun runShellOutput(script: String, timeoutSeconds: Long = 3L): String? {
-        if (!hasPermission()) return null
-        return try {
-            val process = createShizukuProcess(script)
-            try {
-                val out = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-                out
-            } finally {
-                process.destroy()
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
     private fun runShizukuShell(script: String) {
-        val process = createShizukuProcess(script)
-        try {
-            process.waitFor(4, TimeUnit.SECONDS)
-        } finally {
-            process.destroy()
-        }
-    }
-
-    private fun createShizukuProcess(script: String): Process {
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
@@ -157,6 +128,11 @@ object GameBooster {
             String::class.java
         )
         method.isAccessible = true
-        return method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+        val process = method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+        try {
+            process.waitFor(4, TimeUnit.SECONDS)
+        } finally {
+            process.destroy()
+        }
     }
 }

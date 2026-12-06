@@ -22,8 +22,7 @@ class SystemMonitorActivity : Activity() {
     private lateinit var ramText: TextView
     private lateinit var storageText: TextView
     private lateinit var cpuUsageText: TextView
-    private lateinit var shizukuCpuText: TextView
-    private lateinit var shizukuThermalText: TextView
+    private lateinit var cpuCoresText: TextView
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
@@ -51,8 +50,7 @@ class SystemMonitorActivity : Activity() {
         ramText = findViewById(R.id.ramText)
         storageText = findViewById(R.id.storageText)
         cpuUsageText = findViewById(R.id.cpuUsageText)
-        shizukuCpuText = findViewById(R.id.shizukuCpuText)
-        shizukuThermalText = findViewById(R.id.shizukuThermalText)
+        cpuCoresText = findViewById(R.id.cpuCoresText)
 
         findViewById<Button>(R.id.refreshMonitorButton).setOnClickListener {
             refreshNow()
@@ -85,23 +83,17 @@ class SystemMonitorActivity : Activity() {
         val appContext = applicationContext
 
         executor.execute {
-            val basic = SystemMonitor.readBasicStats(appContext)
-            mainHandler.post {
-                if (!isActive) return@post
-                batteryText.text = basic.batterySummary
-                thermalStatusText.text = basic.thermalStatus
-                ramText.text = basic.ramSummary
-                storageText.text = basic.storageSummary
-                cpuUsageText.text = basic.cpuUsageSummary
-                lastUpdatedText.text = "Updated ${timeFormat.format(Date())}"
-            }
-
-            val shizuku = SystemMonitor.readShizukuStats()
+            val stats = SystemMonitor.readStats(appContext)
             mainHandler.post {
                 isFetching = false
                 if (!isActive) return@post
-                shizukuCpuText.text = shizuku.cpuCoresText
-                shizukuThermalText.text = shizuku.thermalZonesText
+                batteryText.text = stats.batterySummary
+                thermalStatusText.text = stats.thermalStatus
+                ramText.text = stats.ramSummary
+                storageText.text = stats.storageSummary
+                cpuUsageText.text = stats.cpuUsageSummary
+                cpuCoresText.text = stats.cpuCoresSummary
+                lastUpdatedText.text = "Updated ${timeFormat.format(Date())}"
             }
         }
     }

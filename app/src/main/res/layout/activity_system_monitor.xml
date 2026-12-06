@@ -118,35 +118,18 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Per-Core CPU (Shizuku)"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/shizukuCpuText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:fontFamily="monospace"
-            android:text="Checking Shizuku…"
-            android:textSize="12sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Thermal Zones (Shizuku)"
+            android:text="Per-Core CPU Frequency"
             android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/shizukuThermalText"
+            android:id="@+id/cpuCoresText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:fontFamily="monospace"
-            android:text="Checking Shizuku…"
-            android:textSize="12sp" />
+            android:text="Loading…"
+            android:textSize="13sp" />
     </LinearLayout>
 </ScrollView>
