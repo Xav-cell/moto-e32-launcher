@@ -2,6 +2,10 @@
 <resources>
     <string name="app_name">Hawaiipl Launcher</string>
     <string name="settings_title">Launcher Settings</string>
+    <string name="system_monitor_title">System Monitor</string>
+    <string name="system_monitor_btn">Sys</string>
+    <string name="open_system_monitor">Open System Monitor</string>
+    <string name="refresh">Refresh</string>
     <string name="search_hint">Search apps…</string>
     <string name="all_apps">Apps</string>
     <string name="close_drawer">Home</string>

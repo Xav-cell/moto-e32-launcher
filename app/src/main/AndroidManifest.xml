@@ -45,5 +45,11 @@
             android:exported="false"
             android:theme="@style/Theme.HawaiiplWebApp" />
 
+        <activity
+            android:name=".SystemMonitorActivity"
+            android:exported="false"
+            android:label="@string/system_monitor_title"
+            android:theme="@style/Theme.HawaiiplSettings" />
+
     </application>
 </manifest>

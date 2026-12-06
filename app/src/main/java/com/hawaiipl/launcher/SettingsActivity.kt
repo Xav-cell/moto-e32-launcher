@@ -83,6 +83,10 @@ class SettingsActivity : Activity() {
             startActivity(Intent.createChooser(intent, getString(R.string.change_wallpaper)))
         }
 
+        findViewById<Button>(R.id.openSystemMonitorButton).setOnClickListener {
+            startActivity(Intent(this, SystemMonitorActivity::class.java))
+        }
+
         enableGameBoostButton.setOnClickListener {
             when {
                 !GameBooster.isShizukuRunning() -> {

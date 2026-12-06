@@ -31,6 +31,18 @@
             android:textSize="15sp" />
 
         <Button
+            android:id="@+id/systemMonitorButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@android:color/transparent"
+            android:minWidth="40dp"
+            android:padding="4dp"
+            android:text="@string/system_monitor_btn"
+            android:textAllCaps="false"
+            android:textColor="#CCCCCC"
+            android:textSize="13sp" />
+
+        <Button
             android:id="@+id/settingsButton"
             android:layout_width="wrap_content"
             android:layout_height="36dp"

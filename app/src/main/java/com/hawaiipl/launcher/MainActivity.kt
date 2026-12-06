@@ -36,6 +36,7 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: LauncherPrefs
     private lateinit var searchInput: EditText
+    private lateinit var systemMonitorButton: Button
     private lateinit var settingsButton: Button
     private lateinit var drawerContainer: LinearLayout
     private lateinit var categoryChipsContainer: LinearLayout
@@ -69,6 +70,7 @@ class MainActivity : Activity() {
 
         prefs = LauncherPrefs(this)
         searchInput = findViewById(R.id.searchInput)
+        systemMonitorButton = findViewById(R.id.systemMonitorButton)
         settingsButton = findViewById(R.id.settingsButton)
         drawerContainer = findViewById(R.id.drawerContainer)
         categoryChipsContainer = findViewById(R.id.categoryChipsContainer)
@@ -83,6 +85,10 @@ class MainActivity : Activity() {
         )
         drawerRecycler.adapter = adapter
         drawerRecycler.itemAnimator = null // Zero animation overhead on low-end GPU
+
+        systemMonitorButton.setOnClickListener {
+            startActivity(Intent(this, SystemMonitorActivity::class.java))
+        }
 
         settingsButton.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
