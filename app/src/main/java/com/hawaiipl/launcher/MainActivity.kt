@@ -8,10 +8,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -148,8 +150,12 @@ class MainActivity : Activity() {
         prefs.invalidateCache()
         applySettingsIfChanged()
         refreshCategoryChips()
-        refreshDrawerList()
-        refreshDock()
+        if (AppRepository.consumeReloadFlag()) {
+            loadApps(forceReload = true)
+        } else {
+            refreshDrawerList()
+            refreshDock()
+        }
     }
 
     override fun onDestroy() {
@@ -318,6 +324,10 @@ class MainActivity : Activity() {
             startWebShortcut(app)
             return
         }
+        if (app.isPinnedShortcut) {
+            startPinnedShortcut(app)
+            return
+        }
 
         val isGame = prefs.getEffectiveCategory(app) == LauncherPrefs.CAT_GAMES
         if (!isGame) {
@@ -350,6 +360,20 @@ class MainActivity : Activity() {
         }
         startActivity(intent)
         setDrawerVisible(false)
+    }
+
+    private fun startPinnedShortcut(app: AppEntry) {
+        val pkg = app.shortcutPkg ?: return
+        val id = app.shortcutId ?: return
+        val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        try {
+            if (launcherApps == null) throw IllegalStateException("LauncherApps unavailable")
+            prefs.incrementLaunchCount(app.packageName)
+            launcherApps.startShortcut(pkg, id, null, null, Process.myUserHandle())
+            setDrawerVisible(false)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun startAppNow(app: AppEntry) {
@@ -484,6 +508,52 @@ class MainActivity : Activity() {
                             refreshDrawerList()
                             refreshDock()
                             Toast.makeText(this, "Deleted ${app.label}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                .show()
+            return
+        }
+
+        if (app.isPinnedShortcut) {
+            val options = arrayOf(
+                pinLabel,
+                catLabel,
+                hideLabel,
+                getString(R.string.menu_remove_pinned_shortcut)
+            )
+            AlertDialog.Builder(this)
+                .setTitle(app.label)
+                .setItems(options) { _, which ->
+                    when (which) {
+                        0 -> {
+                            val added = prefs.togglePinned(app.packageName)
+                            if (!pinned && !added) {
+                                Toast.makeText(this, "Dock is full (max ${LauncherPrefs.MAX_DOCK_ITEMS})", Toast.LENGTH_SHORT).show()
+                            }
+                            refreshDock()
+                        }
+                        1 -> showCategoryPicker(app)
+                        2 -> {
+                            val nowHidden = prefs.toggleHidden(app.packageName)
+                            Toast.makeText(
+                                this,
+                                if (nowHidden) "Hidden ${app.label} (unhide in Settings)" else "Restored ${app.label}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            refreshDrawerList()
+                        }
+                        3 -> {
+                            val pkg = app.shortcutPkg
+                            val id = app.shortcutId
+                            if (pkg != null && id != null && AppRepository.unpinShortcut(this, pkg, id)) {
+                                prefs.removePinned(app.packageName)
+                                prefs.setHidden(app.packageName, false)
+                                loadApps(forceReload = true)
+                                Toast.makeText(this, "Removed ${app.label}", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this, "Could not remove ${app.label}", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }

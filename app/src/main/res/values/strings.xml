@@ -17,6 +17,7 @@
     <string name="menu_hide_app">Hide from drawer</string>
     <string name="menu_unhide_app">Unhide</string>
     <string name="menu_delete_shortcut">Delete shortcut</string>
+    <string name="menu_remove_pinned_shortcut">Remove shortcut</string>
     <string name="category_all">All</string>
     <string name="category_none">None (Uncategorized)</string>
     <string name="category_add_new">+ New category…</string>

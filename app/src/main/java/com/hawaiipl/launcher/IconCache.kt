@@ -2,12 +2,14 @@ package com.hawaiipl.launcher
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.LruCache
 import android.widget.ImageView
 import java.util.concurrent.Executors
@@ -47,29 +49,56 @@ object IconCache {
 
         executor.execute {
             val drawable = try {
-                if (packageName.startsWith(WebShortcut.WEB_PREFIX)) {
-                    val id = packageName.removePrefix(WebShortcut.WEB_PREFIX)
-                    val file = FaviconFetcher.faviconFile(appContext, id)
-                    val rawBmp = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-                    if (rawBmp != null) {
-                        val scaled = Bitmap.createScaledBitmap(rawBmp, sizePx, sizePx, true)
-                        if (scaled !== rawBmp) rawBmp.recycle()
-                        BitmapDrawable(resources, scaled)
-                    } else {
-                        val fallback = resources.getDrawable(android.R.drawable.ic_menu_compass, appContext.theme)
+                when {
+                    packageName.startsWith(WebShortcut.WEB_PREFIX) -> {
+                        val id = packageName.removePrefix(WebShortcut.WEB_PREFIX)
+                        val file = FaviconFetcher.faviconFile(appContext, id)
+                        val rawBmp = if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+                        if (rawBmp != null) {
+                            val scaled = Bitmap.createScaledBitmap(rawBmp, sizePx, sizePx, true)
+                            if (scaled !== rawBmp) rawBmp.recycle()
+                            BitmapDrawable(resources, scaled)
+                        } else {
+                            renderFallbackCompass(appContext, sizePx)
+                        }
+                    }
+                    packageName.startsWith(AppEntry.SHORTCUT_PREFIX) -> {
+                        val parsed = AppEntry.parseShortcutKey(packageName)
+                        val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                        val raw = if (parsed != null && launcherApps != null && launcherApps.hasShortcutHostPermission()) {
+                            val query = LauncherApps.ShortcutQuery().apply {
+                                setPackage(parsed.first)
+                                setShortcutIds(listOf(parsed.second))
+                                setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                            }
+                            val sc = launcherApps.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
+                            if (sc != null) {
+                                launcherApps.getShortcutBadgedIconDrawable(sc, resources.displayMetrics.densityDpi)
+                                    ?: launcherApps.getShortcutIconDrawable(sc, resources.displayMetrics.densityDpi)
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                        if (raw != null) {
+                            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                            val canvas = Canvas(bitmap)
+                            raw.setBounds(0, 0, sizePx, sizePx)
+                            raw.draw(canvas)
+                            BitmapDrawable(resources, bitmap)
+                        } else {
+                            renderFallbackCompass(appContext, sizePx)
+                        }
+                    }
+                    else -> {
+                        val raw = pm.getActivityIcon(ComponentName(packageName, activityName))
                         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
                         val canvas = Canvas(bitmap)
-                        fallback.setBounds(0, 0, sizePx, sizePx)
-                        fallback.draw(canvas)
+                        raw.setBounds(0, 0, sizePx, sizePx)
+                        raw.draw(canvas)
                         BitmapDrawable(resources, bitmap)
                     }
-                } else {
-                    val raw = pm.getActivityIcon(ComponentName(packageName, activityName))
-                    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bitmap)
-                    raw.setBounds(0, 0, sizePx, sizePx)
-                    raw.draw(canvas)
-                    BitmapDrawable(resources, bitmap)
                 }
             } catch (_: Exception) {
                 null
@@ -84,6 +113,16 @@ object IconCache {
                 }
             }
         }
+    }
+
+    private fun renderFallbackCompass(appContext: Context, sizePx: Int): BitmapDrawable {
+        val resources = appContext.resources
+        val fallback = resources.getDrawable(android.R.drawable.ic_menu_compass, appContext.theme)
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        fallback.setBounds(0, 0, sizePx, sizePx)
+        fallback.draw(canvas)
+        return BitmapDrawable(resources, bitmap)
     }
 
     fun evict(packageName: String) {

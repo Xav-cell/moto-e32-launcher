@@ -2,10 +2,13 @@ package com.hawaiipl.launcher
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -182,6 +185,7 @@ class SettingsActivity : Activity() {
         val current = prefs.getKeepRunningPackages().toSet()
         AppRepository.loadApps(this, forceReload = false) { apps ->
             val candidates = apps
+                .filter { !it.isPinnedShortcut && !it.isWebShortcut }
                 .distinctBy { it.packageName }
                 .filter { it.packageName !in current }
                 .sortedBy { it.label.lowercase() }
@@ -256,17 +260,40 @@ class SettingsActivity : Activity() {
         hiddenAppsContainer.removeAllViews()
         val hiddenPkgs = prefs.getHiddenPackages()
         val webByPkg = prefs.getWebShortcuts().associateBy { "${WebShortcut.WEB_PREFIX}${it.id}" }
+        val launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
 
         val resolved = hiddenPkgs.mapNotNull { pkg ->
-            if (pkg.startsWith(WebShortcut.WEB_PREFIX)) {
-                val label = webByPkg[pkg]?.label ?: return@mapNotNull null
-                pkg to label
-            } else {
-                try {
-                    val ai = packageManager.getApplicationInfo(pkg, 0)
-                    pkg to packageManager.getApplicationLabel(ai).toString()
-                } catch (_: PackageManager.NameNotFoundException) {
-                    null
+            when {
+                pkg.startsWith(WebShortcut.WEB_PREFIX) -> {
+                    val label = webByPkg[pkg]?.label ?: return@mapNotNull null
+                    pkg to label
+                }
+                pkg.startsWith(AppEntry.SHORTCUT_PREFIX) -> {
+                    val parsed = AppEntry.parseShortcutKey(pkg) ?: return@mapNotNull null
+                    if (launcherApps == null || !launcherApps.hasShortcutHostPermission()) {
+                        return@mapNotNull null
+                    }
+                    val query = LauncherApps.ShortcutQuery().apply {
+                        setPackage(parsed.first)
+                        setShortcutIds(listOf(parsed.second))
+                        setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                    }
+                    val sc = try {
+                        launcherApps.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
+                    } catch (_: Exception) {
+                        null
+                    } ?: return@mapNotNull null
+                    val label = (sc.shortLabel ?: sc.longLabel)?.toString()?.trim().orEmpty()
+                        .ifEmpty { sc.id }
+                    pkg to label
+                }
+                else -> {
+                    try {
+                        val ai = packageManager.getApplicationInfo(pkg, 0)
+                        pkg to packageManager.getApplicationLabel(ai).toString()
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        null
+                    }
                 }
             }
         }.sortedBy { it.second.lowercase() }
