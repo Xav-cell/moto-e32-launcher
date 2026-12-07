@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,6 +27,8 @@ class WebShortcutActivity : Activity() {
             return
         }
 
+        AdBlocker.preloadAsync(applicationContext)
+
         val wv = WebView(this)
         webView = wv
         setContentView(wv)
@@ -42,7 +45,19 @@ class WebShortcutActivity : Activity() {
             useWideViewPort = true
         }
 
+        val appCtx = applicationContext
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (request == null || request.isForMainFrame) return null
+                if (AdBlocker.isBlocked(appCtx, request.url?.host)) {
+                    return AdBlocker.emptyResponse()
+                }
+                return null
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val targetUri = request?.url ?: return false
                 val scheme = targetUri.scheme?.lowercase().orEmpty()
