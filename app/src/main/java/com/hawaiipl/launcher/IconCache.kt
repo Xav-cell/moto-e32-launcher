@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -18,7 +19,12 @@ object IconCache {
     private const val MAX_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB cap for low-RAM hardware
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(3) { r ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "hawaiipl-icon").apply { isDaemon = true }
+    }
 
     private val cache = object : LruCache<String, BitmapDrawable>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: BitmapDrawable): Int {
@@ -48,6 +54,19 @@ object IconCache {
         val resources = appContext.resources
 
         executor.execute {
+            // Skip work immediately if RecyclerView already recycled this ImageView
+            if (target.tag != key) return@execute
+
+            val alreadyCached = cache.get(key)
+            if (alreadyCached != null) {
+                mainHandler.post {
+                    if (target.tag == key) {
+                        target.setImageDrawable(alreadyCached)
+                    }
+                }
+                return@execute
+            }
+
             val drawable = try {
                 when {
                     packageName.startsWith(WebShortcut.WEB_PREFIX) -> {
@@ -59,70 +78,83 @@ object IconCache {
                             if (scaled !== rawBmp) rawBmp.recycle()
                             BitmapDrawable(resources, scaled)
                         } else {
-                            renderFallbackCompass(appContext, sizePx)
+                            renderFallback(appContext, android.R.drawable.ic_menu_compass, sizePx)
                         }
                     }
                     packageName.startsWith(AppEntry.SHORTCUT_PREFIX) -> {
-                        val parsed = AppEntry.parseShortcutKey(packageName)
                         val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-                        val raw = if (parsed != null && launcherApps != null && launcherApps.hasShortcutHostPermission()) {
-                            val query = LauncherApps.ShortcutQuery().apply {
-                                setPackage(parsed.first)
-                                setShortcutIds(listOf(parsed.second))
-                                setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
-                            }
-                            val sc = launcherApps.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
-                            if (sc != null) {
-                                launcherApps.getShortcutBadgedIconDrawable(sc, resources.displayMetrics.densityDpi)
-                                    ?: launcherApps.getShortcutIconDrawable(sc, resources.displayMetrics.densityDpi)
+                        val cachedSc = AppRepository.getShortcutInfo(packageName)
+                        val sc = cachedSc ?: run {
+                            val parsed = AppEntry.parseShortcutKey(packageName)
+                            if (parsed != null && launcherApps != null && launcherApps.hasShortcutHostPermission()) {
+                                val query = LauncherApps.ShortcutQuery().apply {
+                                    setPackage(parsed.first)
+                                    setShortcutIds(listOf(parsed.second))
+                                    setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                                }
+                                launcherApps.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
                             } else {
                                 null
                             }
+                        }
+                        val raw = if (sc != null && launcherApps != null) {
+                            launcherApps.getShortcutBadgedIconDrawable(sc, resources.displayMetrics.densityDpi)
+                                ?: launcherApps.getShortcutIconDrawable(sc, resources.displayMetrics.densityDpi)
                         } else {
                             null
                         }
                         if (raw != null) {
-                            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-                            val canvas = Canvas(bitmap)
-                            raw.setBounds(0, 0, sizePx, sizePx)
-                            raw.draw(canvas)
-                            BitmapDrawable(resources, bitmap)
+                            renderDrawable(resources, raw, sizePx)
                         } else {
-                            renderFallbackCompass(appContext, sizePx)
+                            renderFallback(appContext, android.R.drawable.ic_menu_compass, sizePx)
                         }
                     }
                     else -> {
-                        val raw = pm.getActivityIcon(ComponentName(packageName, activityName))
-                        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(bitmap)
-                        raw.setBounds(0, 0, sizePx, sizePx)
-                        raw.draw(canvas)
-                        BitmapDrawable(resources, bitmap)
+                        val raw = try {
+                            pm.getActivityIcon(ComponentName(packageName, activityName))
+                        } catch (_: Exception) {
+                            try {
+                                pm.getApplicationIcon(packageName)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                        if (raw != null) {
+                            renderDrawable(resources, raw, sizePx)
+                        } else {
+                            renderFallback(appContext, android.R.drawable.sym_def_app_icon, sizePx)
+                        }
                     }
                 }
             } catch (_: Exception) {
-                null
+                renderFallback(appContext, android.R.drawable.sym_def_app_icon, sizePx)
             }
 
-            if (drawable != null) {
-                cache.put(key, drawable)
-                mainHandler.post {
-                    if (target.tag == key) {
-                        target.setImageDrawable(drawable)
-                    }
+            cache.put(key, drawable)
+            mainHandler.post {
+                if (target.tag == key) {
+                    target.setImageDrawable(drawable)
                 }
             }
         }
     }
 
-    private fun renderFallbackCompass(appContext: Context, sizePx: Int): BitmapDrawable {
-        val resources = appContext.resources
-        val fallback = resources.getDrawable(android.R.drawable.ic_menu_compass, appContext.theme)
+    private fun renderDrawable(
+        resources: android.content.res.Resources,
+        raw: Drawable,
+        sizePx: Int
+    ): BitmapDrawable {
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        fallback.setBounds(0, 0, sizePx, sizePx)
-        fallback.draw(canvas)
+        raw.setBounds(0, 0, sizePx, sizePx)
+        raw.draw(canvas)
         return BitmapDrawable(resources, bitmap)
+    }
+
+    private fun renderFallback(appContext: Context, resId: Int, sizePx: Int): BitmapDrawable {
+        val resources = appContext.resources
+        val fallback = resources.getDrawable(resId, appContext.theme)
+        return renderDrawable(resources, fallback, sizePx)
     }
 
     fun evict(packageName: String) {
@@ -132,6 +164,10 @@ object IconCache {
                 cache.remove(key)
             }
         }
+    }
+
+    fun trimHalf() {
+        cache.trimToSize(MAX_CACHE_BYTES / 2)
     }
 
     fun trim() {

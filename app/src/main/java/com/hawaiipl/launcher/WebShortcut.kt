@@ -34,7 +34,10 @@ data class WebShortcut(
 }
 
 object FaviconFetcher {
-    private val executor = Executors.newSingleThreadExecutor()
+    private const val TIMEOUT_MS = 2500
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "hawaiipl-favicon").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun faviconFile(context: Context, shortcutId: String): File {
@@ -90,8 +93,8 @@ object FaviconFetcher {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "HawaiiplLauncher/1.0")
             }

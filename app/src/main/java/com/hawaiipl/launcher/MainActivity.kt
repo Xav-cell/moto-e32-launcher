@@ -13,6 +13,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.text.Editable
@@ -48,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var drawerToggleButton: Button
     private lateinit var adapter: AppGridAdapter
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var installedApps: List<AppEntry> = emptyList()
     private var displayedApps: List<AppEntry> = emptyList()
     private var drawerOpen: Boolean = false
@@ -58,11 +61,25 @@ class MainActivity : Activity() {
     private var boostUnavailableNotified: Boolean = false
     private var isLaunchingGame: Boolean = false
 
+    private val debouncedPackageReload = Runnable {
+        AppRepository.invalidate()
+        loadApps(forceReload = true)
+    }
+
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            AppRepository.invalidate()
-            IconCache.trim()
-            loadApps(forceReload = true)
+            // Ignore noisy component-level churn (e.g. GMS/Play Services toggles)
+            if (intent.action == Intent.ACTION_PACKAGE_CHANGED &&
+                intent.getBooleanExtra(Intent.EXTRA_DONT_KILL_APP, false)
+            ) {
+                return
+            }
+            val changedPkg = intent.data?.schemeSpecificPart
+            if (!changedPkg.isNullOrBlank()) {
+                IconCache.evict(changedPkg)
+            }
+            mainHandler.removeCallbacks(debouncedPackageReload)
+            mainHandler.postDelayed(debouncedPackageReload, 600L)
         }
     }
 
@@ -160,13 +177,21 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(debouncedPackageReload)
         unregisterReceiver(packageChangeReceiver)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            IconCache.trim()
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                IconCache.trim()
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                IconCache.trimHalf()
+            }
         }
     }
 
@@ -267,7 +292,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshDrawerList() {
+    private fun refreshDrawerList(forceNotify: Boolean = false) {
         val query = searchInput.text.toString().trim().lowercase()
         val hidden = prefs.getHiddenPackages()
         val filtered = allEntries().filter { app ->
@@ -287,7 +312,7 @@ class MainActivity : Activity() {
         }
 
         val iconPx = dpToPx(prefs.iconSizeDp)
-        adapter.submit(displayedApps, iconPx, prefs.gridColumns <= 1)
+        adapter.submit(displayedApps, iconPx, prefs.gridColumns <= 1, forceNotify)
     }
 
     private fun refreshDock() {
@@ -451,7 +476,7 @@ class MainActivity : Activity() {
                 prefs.addWebShortcut(shortcut)
                 refreshDrawerList()
                 FaviconFetcher.fetchAsync(this, shortcut) {
-                    refreshDrawerList()
+                    refreshDrawerList(forceNotify = true)
                     refreshDock()
                 }
                 Toast.makeText(this, "Added $label", Toast.LENGTH_SHORT).show()

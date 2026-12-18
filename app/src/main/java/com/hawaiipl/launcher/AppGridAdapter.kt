@@ -18,7 +18,19 @@ class AppGridAdapter(
     private var iconSizePx: Int = 96
     private var isListMode: Boolean = false
 
-    fun submit(apps: List<AppEntry>, iconSizePx: Int, isListMode: Boolean) {
+    fun submit(
+        apps: List<AppEntry>,
+        iconSizePx: Int,
+        isListMode: Boolean,
+        forceNotify: Boolean = false
+    ) {
+        if (!forceNotify &&
+            this.iconSizePx == iconSizePx &&
+            this.isListMode == isListMode &&
+            this.items == apps
+        ) {
+            return
+        }
         this.items = apps
         this.iconSizePx = iconSizePx
         this.isListMode = isListMode

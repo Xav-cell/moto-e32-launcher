@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -12,14 +13,28 @@ import android.os.Process
 import java.util.concurrent.Executors
 
 object AppRepository {
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "hawaiipl-repo").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val lock = Any()
 
     @Volatile
     private var cachedApps: List<AppEntry>? = null
 
     @Volatile
+    private var shortcutInfoMap: Map<String, ShortcutInfo> = emptyMap()
+
+    @Volatile
     private var reloadPending: Boolean = false
+
+    private var isLoading: Boolean = false
+    private val pendingCallbacks = mutableListOf<(List<AppEntry>) -> Unit>()
+
+    fun getShortcutInfo(shortcutKey: String): ShortcutInfo? = shortcutInfoMap[shortcutKey]
 
     fun loadApps(context: Context, forceReload: Boolean = false, callback: (List<AppEntry>) -> Unit) {
         val existing = cachedApps
@@ -28,14 +43,27 @@ object AppRepository {
             return
         }
 
+        val shouldStart: Boolean
+        synchronized(lock) {
+            pendingCallbacks.add(callback)
+            if (isLoading && !forceReload) {
+                shouldStart = false
+            } else {
+                isLoading = true
+                reloadPending = false
+                shouldStart = true
+            }
+        }
+        if (!shouldStart) return
+
         val appContext = context.applicationContext
         val selfPkg = appContext.packageName
-        reloadPending = false
 
         executor.execute {
             val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             val user = Process.myUserHandle()
             val entries = mutableListOf<AppEntry>()
+            val newShortcutMap = HashMap<String, ShortcutInfo>()
 
             if (launcherApps != null) {
                 val activities = try {
@@ -103,11 +131,13 @@ object AppRepository {
                 for (sc in pinnedShortcuts) {
                     val scPkg = sc.`package`
                     if (scPkg == selfPkg || !sc.isEnabled) continue
+                    val key = AppEntry.shortcutKey(scPkg, sc.id)
+                    newShortcutMap[key] = sc
                     val label = (sc.shortLabel ?: sc.longLabel)?.toString()?.trim().orEmpty()
                         .ifEmpty { sc.id }
                     entries.add(
                         AppEntry(
-                            packageName = AppEntry.shortcutKey(scPkg, sc.id),
+                            packageName = key,
                             activityName = "",
                             label = label,
                             suggestedCategory = null,
@@ -123,8 +153,21 @@ object AppRepository {
                 .distinctBy { "${it.packageName}/${it.activityName}" }
                 .sortedBy { it.label.lowercase() }
 
+            shortcutInfoMap = newShortcutMap
             cachedApps = finalList
-            mainHandler.post { callback(finalList) }
+
+            val callbacksToRun: List<(List<AppEntry>) -> Unit>
+            synchronized(lock) {
+                callbacksToRun = pendingCallbacks.toList()
+                pendingCallbacks.clear()
+                isLoading = false
+            }
+
+            mainHandler.post {
+                for (cb in callbacksToRun) {
+                    cb(finalList)
+                }
+            }
         }
     }
 
