@@ -5,11 +5,15 @@
     <string name="system_monitor_title">System Monitor</string>
     <string name="system_monitor_btn">Sys</string>
     <string name="open_system_monitor">Open System Monitor</string>
+    <string name="ram_usage_title">Per-App RAM Usage</string>
+    <string name="open_ram_usage">Per-App RAM (Shizuku)</string>
     <string name="refresh">Refresh</string>
     <string name="search_hint">Search apps…</string>
     <string name="all_apps">Apps</string>
     <string name="close_drawer">Home</string>
     <string name="menu_app_info">App info</string>
+    <string name="menu_permissions">Permissions</string>
+    <string name="menu_pause_app">Pause app</string>
     <string name="menu_uninstall">Uninstall</string>
     <string name="menu_pin_home">Add to home screen</string>
     <string name="menu_unpin_home">Remove from home screen</string>
@@ -32,6 +36,11 @@
     <string name="keep_running_empty">No exempted apps</string>
     <string name="add_app">+ Add app</string>
     <string name="remove">Remove</string>
+    <string name="paused_apps_title">Paused apps (Shizuku)</string>
+    <string name="paused_apps_desc">Frozen apps stay off until you manually resume them here.</string>
+    <string name="paused_apps_empty">No paused apps</string>
+    <string name="paused_apps_no_shizuku">Start Shizuku and grant permission above to view or resume paused apps.</string>
+    <string name="resume">Resume</string>
     <string name="hidden_apps_title">Hidden apps</string>
     <string name="hidden_apps_empty">No hidden apps</string>
     <string name="backup_title">Backup &amp; Restore</string>

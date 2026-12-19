@@ -130,12 +130,25 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/openSystemMonitorButton"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/open_system_monitor" />
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/openSystemMonitorButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/open_system_monitor" />
+
+            <Button
+                android:id="@+id/openRamUsageButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="@string/open_ram_usage" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"
@@ -194,6 +207,28 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:text="@string/add_app" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="@string/paused_apps_title"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/paused_apps_desc"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/pausedAppsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical" />
 
         <TextView
             android:layout_width="wrap_content"

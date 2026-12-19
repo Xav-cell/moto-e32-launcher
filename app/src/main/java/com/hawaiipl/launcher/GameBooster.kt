@@ -14,7 +14,9 @@ object GameBooster {
 
     const val SHIZUKU_PERMISSION_REQUEST_CODE = 3001
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "hawaiipl-shizuku").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val safePkgRegex = Regex("^[a-zA-Z0-9._]+$")
 
@@ -66,14 +68,8 @@ object GameBooster {
         }
     }
 
-    /**
-     * Force-stops all other non-system packages not in NEVER_TOUCH or the user's
-     * LauncherPrefs keep-running exemption list, trims caches via `pm trim-caches 2G`,
-     * then invokes [onComplete] on the main thread.
-     *
-     * Note: Uses Shizuku.newProcess via reflection (marked private/legacy in Shizuku-API 13.1.5).
-     * Known future migration point: switch to Shizuku UserService (AIDL) if newProcess is removed.
-     */
+    fun isProtectedPackage(packageName: String): Boolean = packageName in NEVER_TOUCH
+
     fun boostAsync(context: Context, targetPackage: String, onComplete: () -> Unit) {
         val appContext = context.applicationContext
         executor.execute {
@@ -104,20 +100,97 @@ object GameBooster {
                         for (pkg in toStop) {
                             append("am force-stop ").append(pkg).append('\n')
                         }
-                        append("pm trim-caches 2G\n")
+                        append("pm trim-caches 128G\n")
                     }
 
-                    runShizukuShell(script)
+                    runShellOutput(script, timeoutSeconds = 4L)
                 }
             } catch (_: Throwable) {
-                // Degrade gracefully: never block launching the game
             } finally {
                 mainHandler.post { onComplete() }
             }
         }
     }
 
-    private fun runShizukuShell(script: String) {
+    fun pauseAppAsync(packageName: String, onResult: (Boolean, String) -> Unit) {
+        if (!safePkgRegex.matches(packageName)) {
+            onResult(false, "Invalid package name")
+            return
+        }
+        if (packageName in NEVER_TOUCH) {
+            onResult(false, "Protected system package cannot be paused")
+            return
+        }
+        if (!hasPermission()) {
+            onResult(false, "Shizuku not running or not granted")
+            return
+        }
+        executor.execute {
+            val out = runShellOutput(
+                "pm disable-user --user 0 $packageName && am force-stop $packageName",
+                timeoutSeconds = 4L
+            )
+            val ok = out != null && (out.contains("disabled", ignoreCase = true) || out.isBlank())
+            val msg = if (ok) "Paused" else (out?.trim()?.ifEmpty { "Failed to pause app" } ?: "Shizuku unavailable")
+            mainHandler.post { onResult(ok, msg) }
+        }
+    }
+
+    fun resumeAppAsync(packageName: String, onResult: (Boolean, String) -> Unit) {
+        if (!safePkgRegex.matches(packageName)) {
+            onResult(false, "Invalid package name")
+            return
+        }
+        if (!hasPermission()) {
+            onResult(false, "Shizuku not running or not granted")
+            return
+        }
+        executor.execute {
+            val out = runShellOutput("pm enable --user 0 $packageName", timeoutSeconds = 4L)
+            val ok = out != null && (out.contains("enabled", ignoreCase = true) || out.isBlank())
+            val msg = if (ok) "Resumed" else (out?.trim()?.ifEmpty { "Failed to resume app" } ?: "Shizuku unavailable")
+            mainHandler.post { onResult(ok, msg) }
+        }
+    }
+
+    fun listPausedPackagesAsync(onResult: (List<String>?) -> Unit) {
+        if (!hasPermission()) {
+            mainHandler.post { onResult(null) }
+            return
+        }
+        executor.execute {
+            val out = runShellOutput("pm list packages -d", timeoutSeconds = 4L)
+            val list = out?.lineSequence()
+                ?.map { it.trim() }
+                ?.filter { it.startsWith("package:") }
+                ?.map { it.removePrefix("package:").trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toList()
+            mainHandler.post { onResult(list) }
+        }
+    }
+
+    /**
+     * Runs a shell command via Shizuku on the calling background thread.
+     * Returns stdout (or null if Shizuku is unavailable).
+     */
+    fun runShellOutput(script: String, timeoutSeconds: Long = 5L): String? {
+        if (!hasPermission()) return null
+        return try {
+            val process = createShizukuProcess(script)
+            try {
+                val out = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+                out
+            } finally {
+                process.destroy()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun createShizukuProcess(script: String): Process {
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
@@ -125,11 +198,6 @@ object GameBooster {
             String::class.java
         )
         method.isAccessible = true
-        val process = method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
-        try {
-            process.waitFor(4, TimeUnit.SECONDS)
-        } finally {
-            process.destroy()
-        }
+        return method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
     }
 }

@@ -60,112 +60,116 @@ object AppRepository {
         val selfPkg = appContext.packageName
 
         executor.execute {
-            val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            val user = Process.myUserHandle()
-            val entries = mutableListOf<AppEntry>()
-            val newShortcutMap = HashMap<String, ShortcutInfo>()
+            var finalList: List<AppEntry> = cachedApps ?: emptyList()
+            try {
+                val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                val user = Process.myUserHandle()
+                val entries = mutableListOf<AppEntry>()
+                val newShortcutMap = HashMap<String, ShortcutInfo>()
 
-            if (launcherApps != null) {
-                val activities = try {
-                    launcherApps.getActivityList(null, user)
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                for (info in activities) {
-                    val comp = info.componentName
-                    if (comp.packageName == selfPkg) continue
-                    val suggested = when (info.applicationInfo?.category) {
-                        ApplicationInfo.CATEGORY_GAME -> LauncherPrefs.CAT_GAMES
-                        ApplicationInfo.CATEGORY_SOCIAL -> LauncherPrefs.CAT_SOCIAL
-                        ApplicationInfo.CATEGORY_PRODUCTIVITY -> LauncherPrefs.CAT_PRODUCTIVITY
-                        else -> null
+                if (launcherApps != null) {
+                    val activities = try {
+                        launcherApps.getActivityList(null, user)
+                    } catch (_: Exception) {
+                        emptyList()
                     }
-                    val label = info.label?.toString()?.trim().orEmpty().ifEmpty { comp.packageName }
-                    entries.add(
-                        AppEntry(
-                            packageName = comp.packageName,
-                            activityName = comp.className,
-                            label = label,
-                            suggestedCategory = suggested
+                    for (info in activities) {
+                        val comp = info.componentName
+                        if (comp.packageName == selfPkg) continue
+                        val suggested = when (info.applicationInfo?.category) {
+                            ApplicationInfo.CATEGORY_GAME -> LauncherPrefs.CAT_GAMES
+                            ApplicationInfo.CATEGORY_SOCIAL -> LauncherPrefs.CAT_SOCIAL
+                            ApplicationInfo.CATEGORY_PRODUCTIVITY -> LauncherPrefs.CAT_PRODUCTIVITY
+                            else -> null
+                        }
+                        val label = info.label?.toString()?.trim().orEmpty().ifEmpty { comp.packageName }
+                        entries.add(
+                            AppEntry(
+                                packageName = comp.packageName,
+                                activityName = comp.className,
+                                label = label,
+                                suggestedCategory = suggested
+                            )
                         )
-                    )
-                }
-            } else {
-                val pm = appContext.packageManager
-                val queryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(0))
+                    }
                 } else {
-                    @Suppress("DEPRECATION")
-                    pm.queryIntentActivities(queryIntent, 0)
-                }
-                for (info in resolved) {
-                    val ai = info.activityInfo ?: continue
-                    if (ai.packageName == selfPkg) continue
-                    val suggested = when (ai.applicationInfo?.category) {
-                        ApplicationInfo.CATEGORY_GAME -> LauncherPrefs.CAT_GAMES
-                        ApplicationInfo.CATEGORY_SOCIAL -> LauncherPrefs.CAT_SOCIAL
-                        ApplicationInfo.CATEGORY_PRODUCTIVITY -> LauncherPrefs.CAT_PRODUCTIVITY
-                        else -> null
+                    val pm = appContext.packageManager
+                    val queryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.queryIntentActivities(queryIntent, PackageManager.ResolveInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.queryIntentActivities(queryIntent, 0)
                     }
-                    entries.add(
-                        AppEntry(
-                            packageName = ai.packageName,
-                            activityName = ai.name,
-                            label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { ai.packageName },
-                            suggestedCategory = suggested
+                    for (info in resolved) {
+                        val ai = info.activityInfo ?: continue
+                        if (ai.packageName == selfPkg) continue
+                        val suggested = when (ai.applicationInfo?.category) {
+                            ApplicationInfo.CATEGORY_GAME -> LauncherPrefs.CAT_GAMES
+                            ApplicationInfo.CATEGORY_SOCIAL -> LauncherPrefs.CAT_SOCIAL
+                            ApplicationInfo.CATEGORY_PRODUCTIVITY -> LauncherPrefs.CAT_PRODUCTIVITY
+                            else -> null
+                        }
+                        entries.add(
+                            AppEntry(
+                                packageName = ai.packageName,
+                                activityName = ai.name,
+                                label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { ai.packageName },
+                                suggestedCategory = suggested
+                            )
                         )
-                    )
+                    }
                 }
-            }
 
-            if (launcherApps != null && launcherApps.hasShortcutHostPermission()) {
-                val query = LauncherApps.ShortcutQuery().apply {
-                    setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
-                }
-                val pinnedShortcuts = try {
-                    launcherApps.getShortcuts(query, user) ?: emptyList()
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                for (sc in pinnedShortcuts) {
-                    val scPkg = sc.`package`
-                    if (scPkg == selfPkg || !sc.isEnabled) continue
-                    val key = AppEntry.shortcutKey(scPkg, sc.id)
-                    newShortcutMap[key] = sc
-                    val label = (sc.shortLabel ?: sc.longLabel)?.toString()?.trim().orEmpty()
-                        .ifEmpty { sc.id }
-                    entries.add(
-                        AppEntry(
-                            packageName = key,
-                            activityName = "",
-                            label = label,
-                            suggestedCategory = null,
-                            isPinnedShortcut = true,
-                            shortcutPkg = scPkg,
-                            shortcutId = sc.id
+                if (launcherApps != null && launcherApps.hasShortcutHostPermission()) {
+                    val query = LauncherApps.ShortcutQuery().apply {
+                        setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                    }
+                    val pinnedShortcuts = try {
+                        launcherApps.getShortcuts(query, user) ?: emptyList()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    for (sc in pinnedShortcuts) {
+                        val scPkg = sc.`package`
+                        if (scPkg == selfPkg || !sc.isEnabled) continue
+                        val key = AppEntry.shortcutKey(scPkg, sc.id)
+                        newShortcutMap[key] = sc
+                        val label = (sc.shortLabel ?: sc.longLabel)?.toString()?.trim().orEmpty()
+                            .ifEmpty { sc.id }
+                        entries.add(
+                            AppEntry(
+                                packageName = key,
+                                activityName = "",
+                                label = label,
+                                suggestedCategory = null,
+                                isPinnedShortcut = true,
+                                shortcutPkg = scPkg,
+                                shortcutId = sc.id
+                            )
                         )
-                    )
+                    }
                 }
-            }
 
-            val finalList = entries
-                .distinctBy { "${it.packageName}/${it.activityName}" }
-                .sortedBy { it.label.lowercase() }
+                finalList = entries
+                    .distinctBy { "${it.packageName}/${it.activityName}" }
+                    .sortedBy { it.label.lowercase() }
 
-            shortcutInfoMap = newShortcutMap
-            cachedApps = finalList
-
-            val callbacksToRun: List<(List<AppEntry>) -> Unit>
-            synchronized(lock) {
-                callbacksToRun = pendingCallbacks.toList()
-                pendingCallbacks.clear()
-                isLoading = false
-            }
-
-            mainHandler.post {
-                for (cb in callbacksToRun) {
-                    cb(finalList)
+                shortcutInfoMap = newShortcutMap
+                cachedApps = finalList
+            } catch (_: Throwable) {
+            } finally {
+                val callbacksToRun: List<(List<AppEntry>) -> Unit>
+                synchronized(lock) {
+                    callbacksToRun = pendingCallbacks.toList()
+                    pendingCallbacks.clear()
+                    isLoading = false
+                }
+                val delivered = finalList
+                mainHandler.post {
+                    for (cb in callbacksToRun) {
+                        cb(delivered)
+                    }
                 }
             }
         }
