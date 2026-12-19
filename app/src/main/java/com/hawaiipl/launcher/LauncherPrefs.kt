@@ -14,12 +14,14 @@ class LauncherPrefs(context: Context) {
     private var cachedCustomCategories: MutableList<String>? = null
     private var cachedWebShortcuts: MutableList<WebShortcut>? = null
     private var cachedKeepRunning: MutableList<String>? = null
+    private var cachedPaused: Set<String>? = null
 
     fun invalidateCache() {
         cachedCategoryMap = null
         cachedCustomCategories = null
         cachedWebShortcuts = null
         cachedKeepRunning = null
+        cachedPaused = null
     }
 
     var iconSizeDp: Int
@@ -86,6 +88,29 @@ class LauncherPrefs(context: Context) {
         return nowHidden
     }
 
+    fun getPausedPackages(): Set<String> {
+        cachedPaused?.let { return it }
+        val raw = prefs.getString(KEY_PAUSED, "") ?: ""
+        val set = if (raw.isBlank()) emptySet() else raw.split(",").filter { it.isNotBlank() }.toSet()
+        cachedPaused = set
+        return set
+    }
+
+    fun isPaused(packageName: String): Boolean = packageName in getPausedPackages()
+
+    fun setPaused(packageName: String, paused: Boolean) {
+        val set = getPausedPackages().toMutableSet()
+        if (paused) set.add(packageName) else set.remove(packageName)
+        cachedPaused = set.toSet()
+        prefs.edit().putString(KEY_PAUSED, set.sorted().joinToString(",")).apply()
+    }
+
+    fun togglePaused(packageName: String): Boolean {
+        val nowPaused = !isPaused(packageName)
+        setPaused(packageName, nowPaused)
+        return nowPaused
+    }
+
     fun getKeepRunningPackages(): List<String> {
         cachedKeepRunning?.let { return it.toList() }
         if (!prefs.contains(KEY_KEEP_RUNNING)) {
@@ -139,9 +164,7 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putInt(KEY_COUNT_PREFIX + packageName, current + 1).apply()
     }
 
-    fun getAllCategories(): List<String> {
-        return DEFAULT_CATEGORIES + getCustomCategories()
-    }
+    fun getAllCategories(): List<String> = DEFAULT_CATEGORIES + getCustomCategories()
 
     fun getCustomCategories(): List<String> {
         cachedCustomCategories?.let { return it.toList() }
@@ -248,6 +271,7 @@ class LauncherPrefs(context: Context) {
         root.put("sortOrder", sortOrder)
         root.put("pinnedPackages", JSONArray(getPinnedPackages()))
         root.put("hiddenPackages", JSONArray(getHiddenPackages().sorted()))
+        root.put("pausedPackages", JSONArray(getPausedPackages().sorted()))
         root.put("customCategories", JSONArray(getCustomCategories()))
         root.put("appCategories", JSONObject(getCategoryMap().toString()))
         root.put("keepRunningPackages", JSONArray(getKeepRunningPackages()))
@@ -277,19 +301,13 @@ class LauncherPrefs(context: Context) {
         }
 
         val newIconSize = root.optInt("iconSizeDp", -1)
-        if (newIconSize !in setOf(40, 48, 56)) {
-            return "Invalid iconSizeDp in backup"
-        }
+        if (newIconSize !in setOf(40, 48, 56)) return "Invalid iconSizeDp in backup"
 
         val newColumns = root.optInt("gridColumns", -1)
-        if (newColumns !in setOf(1, 3, 4, 5)) {
-            return "Invalid gridColumns in backup"
-        }
+        if (newColumns !in setOf(1, 3, 4, 5)) return "Invalid gridColumns in backup"
 
         val newSort = root.optString("sortOrder", "")
-        if (newSort !in setOf(SORT_ALPHA, SORT_MOST_USED)) {
-            return "Invalid sortOrder in backup"
-        }
+        if (newSort !in setOf(SORT_ALPHA, SORT_MOST_USED)) return "Invalid sortOrder in backup"
 
         val pinnedArr = root.optJSONArray("pinnedPackages") ?: return "Missing pinnedPackages"
         val hiddenArr = root.optJSONArray("hiddenPackages") ?: return "Missing hiddenPackages"
@@ -310,14 +328,22 @@ class LauncherPrefs(context: Context) {
             if (v.isNotEmpty()) hiddenSet.add(v)
         }
 
+        val pausedSet = mutableSetOf<String>()
+        val importedPaused = root.optJSONArray("pausedPackages")
+        val hasPaused = importedPaused != null
+        if (importedPaused != null) {
+            for (i in 0 until importedPaused.length()) {
+                val v = importedPaused.optString(i, "").trim()
+                if (v.isNotEmpty()) pausedSet.add(v)
+            }
+        }
+
         val customCats = mutableListOf<String>()
         for (i in 0 until customCatArr.length()) {
             val v = customCatArr.optString(i, "").trim()
             val dupDefault = DEFAULT_CATEGORIES.any { it.equals(v, ignoreCase = true) }
             val dupCustom = customCats.any { it.equals(v, ignoreCase = true) }
-            if (v.isNotEmpty() && !dupDefault && !dupCustom) {
-                customCats.add(v)
-            }
+            if (v.isNotEmpty() && !dupDefault && !dupCustom) customCats.add(v)
         }
 
         val cleanCatMap = JSONObject()
@@ -325,9 +351,7 @@ class LauncherPrefs(context: Context) {
         while (keys.hasNext()) {
             val k = keys.next().trim()
             val value = appCatObj.opt(k)
-            if (k.isNotEmpty() && value is String) {
-                cleanCatMap.put(k, value.trim())
-            }
+            if (k.isNotEmpty() && value is String) cleanCatMap.put(k, value.trim())
         }
 
         val keepRunningList = mutableListOf<String>()
@@ -336,9 +360,7 @@ class LauncherPrefs(context: Context) {
         if (importedKeepRunning != null) {
             for (i in 0 until importedKeepRunning.length()) {
                 val v = importedKeepRunning.optString(i, "").trim()
-                if (v.isNotEmpty() && v !in keepRunningList) {
-                    keepRunningList.add(v)
-                }
+                if (v.isNotEmpty() && v !in keepRunningList) keepRunningList.add(v)
             }
         }
 
@@ -372,9 +394,8 @@ class LauncherPrefs(context: Context) {
             .putString(KEY_APP_CATEGORIES, cleanCatMap.toString())
             .putString(KEY_WEB_SHORTCUTS, webShortcutsArr.toString())
 
-        if (hasKeepRunning) {
-            editor.putString(KEY_KEEP_RUNNING, JSONArray(keepRunningList).toString())
-        }
+        if (hasKeepRunning) editor.putString(KEY_KEEP_RUNNING, JSONArray(keepRunningList).toString())
+        if (hasPaused) editor.putString(KEY_PAUSED, pausedSet.sorted().joinToString(","))
         editor.apply()
 
         invalidateCache()
@@ -400,6 +421,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_SORT_ORDER = "sort_order"
         private const val KEY_PINNED = "pinned_packages"
         private const val KEY_HIDDEN = "hidden_packages"
+        private const val KEY_PAUSED = "paused_packages"
         private const val KEY_KEEP_RUNNING = "keep_running_packages"
         private const val KEY_COUNT_PREFIX = "count_"
         private const val KEY_APP_CATEGORIES = "app_categories_json"

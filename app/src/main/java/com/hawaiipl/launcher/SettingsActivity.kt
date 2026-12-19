@@ -37,34 +37,21 @@ class SettingsActivity : Activity() {
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == GameBooster.SHIZUKU_PERMISSION_REQUEST_CODE) {
                 val msg = if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    "Shizuku permission granted"
+                    "Game Boost enabled"
                 } else {
                     "Shizuku permission denied"
                 }
-                runOnUiThread {
-                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                    updateGameBoostUi()
-                    refreshPausedAppsUi()
-                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                updateGameBoostUi()
             }
         }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                updateGameBoostUi()
-                refreshPausedAppsUi()
-            }
-        }
+        runOnUiThread { updateGameBoostUi() }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        runOnUiThread {
-            if (!isFinishing && !isDestroyed) {
-                updateGameBoostUi()
-                refreshPausedAppsUi()
-            }
-        }
+        runOnUiThread { updateGameBoostUi() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,7 +116,7 @@ class SettingsActivity : Activity() {
                     Toast.makeText(this, "Start Shizuku first, then tap Enable Game Boost", Toast.LENGTH_SHORT).show()
                 }
                 GameBooster.hasPermission() -> {
-                    Toast.makeText(this, "Shizuku is already active", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Game Boost is already enabled", Toast.LENGTH_SHORT).show()
                 }
                 else -> {
                     GameBooster.requestPermission()
@@ -173,6 +160,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        prefs.invalidateCache()
         updateGameBoostUi()
         refreshKeepRunningUi()
         refreshPausedAppsUi()
@@ -249,11 +237,10 @@ class SettingsActivity : Activity() {
         keepRunningContainer.removeAllViews()
         val pkgs = prefs.getKeepRunningPackages()
         if (pkgs.isEmpty()) {
-            val emptyView = TextView(this).apply {
+            keepRunningContainer.addView(TextView(this).apply {
                 text = getString(R.string.keep_running_empty)
                 textSize = 13f
-            }
-            keepRunningContainer.addView(emptyView)
+            })
             return
         }
 
@@ -294,84 +281,91 @@ class SettingsActivity : Activity() {
 
     private fun refreshPausedAppsUi() {
         pausedAppsContainer.removeAllViews()
+        val launcherPaused = prefs.getPausedPackages()
 
-        val allApps = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getInstalledApplications(
-                    PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong())
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
+        // 1. Launcher-paused apps (Zero-Shizuku, works 100% offline)
+        val launcherRows = launcherPaused.mapNotNull { pkg ->
+            try {
+                val ai = packageManager.getApplicationInfo(pkg, 0)
+                Triple(pkg, packageManager.getApplicationLabel(ai).toString(), false)
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {
-            emptyList()
         }
 
-        val paused = allApps.mapNotNull { ai ->
+        // 2. Legacy OS-disabled apps (if any were disabled via pm disable-user earlier)
+        val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getInstalledApplications(
+                PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS)
+        }
+
+        val osDisabledRows = installed.mapNotNull { ai ->
+            if (ai.packageName in launcherPaused) return@mapNotNull null
             val state = try {
                 packageManager.getApplicationEnabledSetting(ai.packageName)
             } catch (_: Exception) {
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
             }
-            val isUserDisabled = state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
-                state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            val isDisabledNonSystem = !ai.enabled && (ai.flags and ApplicationInfo.FLAG_SYSTEM) == 0
-            if (isUserDisabled || isDisabledNonSystem) {
-                val label = try {
-                    packageManager.getApplicationLabel(ai).toString()
-                } catch (_: Exception) {
-                    ai.packageName
-                }
-                ai.packageName to label
-            } else {
-                null
+            val isUserApp = (ai.flags and ApplicationInfo.FLAG_SYSTEM) == 0
+            val isDisabled = state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                (isUserApp && !ai.enabled)
+            if (!isDisabled) return@mapNotNull null
+            val label = try {
+                packageManager.getApplicationLabel(ai).toString()
+            } catch (_: Exception) {
+                ai.packageName
             }
-        }.sortedBy { it.second.lowercase() }
+            Triple(ai.packageName, "$label (OS Disabled)", true)
+        }
 
-        if (paused.isEmpty()) {
-            val emptyView = TextView(this).apply {
+        val combined = (launcherRows + osDisabledRows).sortedBy { it.second.lowercase() }
+        if (combined.isEmpty()) {
+            pausedAppsContainer.addView(TextView(this).apply {
                 text = getString(R.string.paused_apps_empty)
                 textSize = 13f
-            }
-            pausedAppsContainer.addView(emptyView)
+            })
             return
         }
 
-        val shizukuReady = GameBooster.hasPermission()
-        for ((pkg, label) in paused) {
+        for ((pkg, label, isOsDisabled) in combined) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, 6, 0, 6)
             }
             val labelView = TextView(this).apply {
-                text = if (label == pkg) pkg else "$label\n$pkg"
-                textSize = 13f
+                text = label
+                textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val resumeBtn = Button(this).apply {
                 text = getString(R.string.resume)
                 setOnClickListener {
-                    if (shizukuReady && GameBooster.hasPermission()) {
-                        isEnabled = false
-                        GameBooster.resumeAppAsync(pkg) { ok, msg ->
+                    if (!isOsDisabled) {
+                        prefs.setPaused(pkg, false)
+                        Toast.makeText(this@SettingsActivity, "Resumed $label", Toast.LENGTH_SHORT).show()
+                        refreshPausedAppsUi()
+                    } else if (GameBooster.hasPermission()) {
+                        GameBooster.resumeAppAsync(pkg) { ok, _ ->
                             if (ok) {
                                 AppRepository.invalidate()
-                                Toast.makeText(this@SettingsActivity, "Resumed $label", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@SettingsActivity, "Enabled $label", Toast.LENGTH_SHORT).show()
                                 refreshPausedAppsUi()
                             } else {
-                                isEnabled = true
-                                Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+                                openAppInfo(pkg)
                             }
                         }
                     } else {
-                        Toast.makeText(this@SettingsActivity, "Shizuku offline — tap Enable here", Toast.LENGTH_SHORT).show()
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", pkg, null)
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                        }
-                        startActivity(intent)
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Shizuku offline — enable via App Info or Play Store",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        openAppInfo(pkg)
                     }
                 }
             }
@@ -379,6 +373,13 @@ class SettingsActivity : Activity() {
             row.addView(resumeBtn)
             pausedAppsContainer.addView(row)
         }
+    }
+
+    private fun openAppInfo(packageName: String) {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        })
     }
 
     private fun refreshHiddenAppsUi() {
@@ -424,11 +425,10 @@ class SettingsActivity : Activity() {
         }.sortedBy { it.second.lowercase() }
 
         if (resolved.isEmpty()) {
-            val emptyView = TextView(this).apply {
+            hiddenAppsContainer.addView(TextView(this).apply {
                 text = getString(R.string.hidden_apps_empty)
                 textSize = 13f
-            }
-            hiddenAppsContainer.addView(emptyView)
+            })
             return
         }
 
@@ -481,6 +481,7 @@ class SettingsActivity : Activity() {
             } else {
                 syncPreferenceControls()
                 refreshKeepRunningUi()
+                refreshPausedAppsUi()
                 refreshHiddenAppsUi()
                 Toast.makeText(this, "Settings restored", Toast.LENGTH_SHORT).show()
             }

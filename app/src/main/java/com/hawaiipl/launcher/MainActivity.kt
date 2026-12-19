@@ -1,6 +1,5 @@
 package com.hawaiipl.launcher
 
-import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
@@ -13,6 +12,8 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -62,6 +63,7 @@ class MainActivity : Activity() {
     private lateinit var adapter: AppGridAdapter
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val grayscaleFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
     private var installedApps: List<AppEntry> = emptyList()
     private var displayedApps: List<AppEntry> = emptyList()
     private var drawerOpen: Boolean = false
@@ -71,7 +73,7 @@ class MainActivity : Activity() {
     private var appliedSort: String = ""
     private var boostUnavailableNotified: Boolean = false
     private var isLaunchingGame: Boolean = false
-    private var timeReceiverRegistered: Boolean = false
+    private var clockReceiverRegistered: Boolean = false
 
     private val debouncedPackageReload = Runnable {
         AppRepository.invalidate()
@@ -94,7 +96,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private val timeTickReceiver = object : BroadcastReceiver() {
+    private val clockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             updateHomeClock()
         }
@@ -125,12 +127,7 @@ class MainActivity : Activity() {
         drawerRecycler.adapter = adapter
         drawerRecycler.itemAnimator = null
 
-        homeClockContainer.setOnClickListener {
-            try {
-                startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (_: Exception) {
-            }
-        }
+        homeClockContainer.setOnClickListener { openClockApp() }
 
         systemMonitorButton.setOnClickListener {
             startActivity(Intent(this, SystemMonitorActivity::class.java))
@@ -184,10 +181,42 @@ class MainActivity : Activity() {
             registerReceiver(packageChangeReceiver, filter)
         }
 
+        // Frame-1 instant load from disk cache before first render
+        installedApps = AppRepository.loadCachedSync(this)
         updateHomeClock()
         refreshCategoryChips()
         applySettingsIfChanged()
-        loadApps(forceReload = false)
+        refreshDrawerList()
+        refreshDock()
+
+        // Silent background refresh to pick up any installs/uninstalls
+        loadApps(forceReload = true)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        updateHomeClock()
+        if (!clockReceiverRegistered) {
+            val f = IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }
+            registerReceiver(clockReceiver, f)
+            clockReceiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (clockReceiverRegistered) {
+            try {
+                unregisterReceiver(clockReceiver)
+            } catch (_: Exception) {
+            }
+            clockReceiverRegistered = false
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -195,50 +224,20 @@ class MainActivity : Activity() {
         setIntent(intent)
         isLaunchingGame = false
         if (drawerOpen || searchInput.text.isNotEmpty()) {
+            searchInput.setText("")
             setDrawerVisible(false)
-        }
-        hideKeyboard()
-        updateHomeClock()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        updateHomeClock()
-        if (!timeReceiverRegistered) {
-            val timeFilter = IntentFilter().apply {
-                addAction(Intent.ACTION_TIME_TICK)
-                addAction(Intent.ACTION_TIME_CHANGED)
-                addAction(Intent.ACTION_DATE_CHANGED)
-                addAction(Intent.ACTION_TIMEZONE_CHANGED)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(timeTickReceiver, timeFilter, Context.RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(timeTickReceiver, timeFilter)
-            }
-            timeReceiverRegistered = true
-        }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        if (timeReceiverRegistered) {
-            try {
-                unregisterReceiver(timeTickReceiver)
-            } catch (_: Exception) {
-            }
-            timeReceiverRegistered = false
+            hideKeyboard()
         }
     }
 
     override fun onResume() {
         super.onResume()
         isLaunchingGame = false
-        updateHomeClock()
         prefs.invalidateCache()
+        updateHomeClock()
         applySettingsIfChanged()
         refreshCategoryChips()
-        if (AppRepository.consumeReloadFlag() || installedApps.isEmpty()) {
+        if (installedApps.isEmpty() || AppRepository.consumeReloadFlag()) {
             loadApps(forceReload = true)
         } else {
             refreshDrawerList()
@@ -280,9 +279,19 @@ class MainActivity : Activity() {
 
     private fun updateHomeClock() {
         val now = Date()
-        val timePattern = if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a"
-        homeClockText.text = SimpleDateFormat(timePattern, Locale.getDefault()).format(now)
+        val timeFmt = if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a"
+        homeClockText.text = SimpleDateFormat(timeFmt, Locale.getDefault()).format(now)
         homeDateText.text = SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(now)
+    }
+
+    private fun openClockApp() {
+        try {
+            startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            })
+        } catch (_: Exception) {
+            Toast.makeText(this, "No Clock app found", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun allEntries(): List<AppEntry> {
@@ -292,9 +301,11 @@ class MainActivity : Activity() {
 
     private fun loadApps(forceReload: Boolean) {
         AppRepository.loadApps(this, forceReload) { apps ->
-            installedApps = apps
-            refreshDrawerList()
-            refreshDock()
+            if (apps != installedApps) {
+                installedApps = apps
+                refreshDrawerList()
+                refreshDock()
+            }
         }
     }
 
@@ -376,6 +387,7 @@ class MainActivity : Activity() {
     private fun refreshDrawerList(forceNotify: Boolean = false) {
         val query = searchInput.text.toString().trim().lowercase()
         val hidden = prefs.getHiddenPackages()
+        val paused = prefs.getPausedPackages()
         val filtered = allEntries().filter { app ->
             if (app.packageName in hidden) return@filter false
             val matchesCategory = selectedCategory == CATEGORY_ALL ||
@@ -393,7 +405,7 @@ class MainActivity : Activity() {
         }
 
         val iconPx = dpToPx(prefs.iconSizeDp)
-        adapter.submit(displayedApps, iconPx, prefs.gridColumns <= 1, forceNotify)
+        adapter.submit(displayedApps, iconPx, prefs.gridColumns <= 1, paused, forceNotify)
     }
 
     private fun refreshDock() {
@@ -402,11 +414,13 @@ class MainActivity : Activity() {
         if (pinned.isEmpty()) return
 
         val entryByPkg = allEntries().associateBy { it.packageName }
+        val paused = prefs.getPausedPackages()
         val iconPx = dpToPx(44)
         val padPx = dpToPx(6)
 
         for (pkg in pinned) {
             val app = entryByPkg[pkg] ?: continue
+            val isPaused = pkg in paused
             val iv = ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(iconPx + padPx * 2, iconPx + padPx * 2).apply {
                     gravity = Gravity.CENTER
@@ -414,6 +428,8 @@ class MainActivity : Activity() {
                 setPadding(padPx, padPx, padPx, padPx)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = app.label
+                colorFilter = if (isPaused) grayscaleFilter else null
+                alpha = if (isPaused) 0.45f else 1.0f
                 setOnClickListener { launchApp(app) }
                 setOnLongClickListener {
                     showAppMenu(app)
@@ -435,6 +451,28 @@ class MainActivity : Activity() {
             return
         }
 
+        if (prefs.isPaused(app.packageName)) {
+            AlertDialog.Builder(this)
+                .setTitle("${app.label} is paused")
+                .setMessage("Resume ${app.label} to open it, or open App Info to force stop it.")
+                .setPositiveButton("Resume & Open") { _, _ ->
+                    prefs.setPaused(app.packageName, false)
+                    refreshDrawerList()
+                    refreshDock()
+                    launchRealApp(app)
+                }
+                .setNeutralButton("Force Stop (App Info)") { _, _ ->
+                    openAppInfo(app.packageName)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
+        launchRealApp(app)
+    }
+
+    private fun launchRealApp(app: AppEntry) {
         val isGame = prefs.getEffectiveCategory(app) == LauncherPrefs.CAT_GAMES
         if (!isGame) {
             startAppNow(app)
@@ -579,12 +617,7 @@ class MainActivity : Activity() {
         val hideLabel = getString(if (hidden) R.string.menu_unhide_app else R.string.menu_hide_app)
 
         if (app.isWebShortcut) {
-            val options = arrayOf(
-                pinLabel,
-                catLabel,
-                hideLabel,
-                getString(R.string.menu_delete_shortcut)
-            )
+            val options = arrayOf(pinLabel, catLabel, hideLabel, getString(R.string.menu_delete_shortcut))
             AlertDialog.Builder(this)
                 .setTitle(app.label)
                 .setItems(options) { _, which ->
@@ -622,12 +655,7 @@ class MainActivity : Activity() {
         }
 
         if (app.isPinnedShortcut) {
-            val options = arrayOf(
-                pinLabel,
-                catLabel,
-                hideLabel,
-                getString(R.string.menu_remove_pinned_shortcut)
-            )
+            val options = arrayOf(pinLabel, catLabel, hideLabel, getString(R.string.menu_remove_pinned_shortcut))
             AlertDialog.Builder(this)
                 .setTitle(app.label)
                 .setItems(options) { _, which ->
@@ -667,10 +695,13 @@ class MainActivity : Activity() {
             return
         }
 
+        val isPaused = prefs.isPaused(app.packageName)
+        val pauseLabel = getString(if (isPaused) R.string.menu_resume_app else R.string.menu_pause_app)
+
         val options = arrayOf(
+            pauseLabel,
             getString(R.string.menu_app_info),
             getString(R.string.menu_permissions),
-            getString(R.string.menu_pause_app),
             getString(R.string.menu_uninstall),
             pinLabel,
             catLabel,
@@ -681,9 +712,9 @@ class MainActivity : Activity() {
             .setTitle(app.label)
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> openAppInfo(app.packageName)
-                    1 -> showPermissionsDialog(app)
-                    2 -> confirmPauseApp(app)
+                    0 -> togglePauseApp(app)
+                    1 -> openAppInfo(app.packageName)
+                    2 -> showPermissionsDialog(app)
                     3 -> uninstallApp(app.packageName)
                     4 -> {
                         val added = prefs.togglePinned(app.packageName)
@@ -695,12 +726,11 @@ class MainActivity : Activity() {
                     5 -> showCategoryPicker(app)
                     6 -> {
                         val nowHidden = prefs.toggleHidden(app.packageName)
-                        val msg = if (nowHidden) {
-                            "Hidden ${app.label} (unhide in Settings)"
-                        } else {
-                            "Restored ${app.label}"
-                        }
-                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            this,
+                            if (nowHidden) "Hidden ${app.label} (unhide in Settings)" else "Restored ${app.label}",
+                            Toast.LENGTH_SHORT
+                        ).show()
                         refreshDrawerList()
                     }
                 }
@@ -708,41 +738,26 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun confirmPauseApp(app: AppEntry) {
-        if (GameBooster.isProtectedPackage(app.packageName)) {
-            Toast.makeText(this, "${app.label} is a protected system app", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!GameBooster.isShizukuRunning()) {
-            Toast.makeText(this, "Start Shizuku first to pause apps", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (!GameBooster.hasPermission()) {
-            GameBooster.requestPermission()
-            Toast.makeText(this, "Grant Shizuku permission, then tap Pause app again", Toast.LENGTH_LONG).show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Pause ${app.label}?")
-            .setMessage("This freezes ${app.label} completely until you manually tap Resume in Launcher Settings → Paused apps.")
-            .setPositiveButton("Pause") { _, _ ->
-                GameBooster.pauseAppAsync(app.packageName) { ok, msg ->
-                    if (ok) {
-                        IconCache.evict(app.packageName)
-                        AppRepository.invalidate()
-                        loadApps(forceReload = true)
-                        Toast.makeText(this, "Paused ${app.label} (resume in Settings)", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this, "Could not pause: $msg", Toast.LENGTH_LONG).show()
-                    }
+    private fun togglePauseApp(app: AppEntry) {
+        val nowPaused = prefs.togglePaused(app.packageName)
+        refreshDrawerList()
+        refreshDock()
+        if (nowPaused) {
+            if (GameBooster.hasPermission()) {
+                GameBooster.forceStopAsync(app.packageName) { stopped ->
+                    val msg = if (stopped) "Paused & stopped ${app.label}" else "Paused ${app.label}"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
+            } else {
+                Toast.makeText(this, "Paused ${app.label} (offline)", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        } else {
+            Toast.makeText(this, "Resumed ${app.label}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showPermissionsDialog(app: AppEntry) {
-        val pkgInfo = try {
+        val pi = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 packageManager.getPackageInfo(
                     app.packageName,
@@ -753,67 +768,61 @@ class MainActivity : Activity() {
                 packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
             }
         } catch (_: Exception) {
-            Toast.makeText(this, "Could not read permissions for ${app.label}", Toast.LENGTH_SHORT).show()
-            return
+            null
         }
 
-        val reqPerms = pkgInfo.requestedPermissions ?: emptyArray()
-        val reqFlags = pkgInfo.requestedPermissionsFlags ?: IntArray(0)
-        val statusByPerm = HashMap<String, Boolean>()
-        for (i in reqPerms.indices) {
-            val granted = i < reqFlags.size &&
-                (reqFlags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
-            statusByPerm[reqPerms[i]] = granted
+        val req = pi?.requestedPermissions ?: emptyArray()
+        val flags = pi?.requestedPermissionsFlags ?: IntArray(0)
+        val granted = mutableSetOf<String>()
+        val requested = mutableSetOf<String>()
+        for (i in req.indices) {
+            val p = req[i]
+            requested.add(p)
+            if (i < flags.size && (flags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0) {
+                granted.add(p)
+            }
         }
 
         val groups = listOf(
-            "Camera" to listOf(Manifest.permission.CAMERA),
-            "Microphone" to listOf(Manifest.permission.RECORD_AUDIO),
+            "Camera" to listOf("android.permission.CAMERA"),
+            "Microphone" to listOf("android.permission.RECORD_AUDIO"),
             "Location" to listOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION",
                 "android.permission.ACCESS_BACKGROUND_LOCATION"
             ),
-            "Contacts" to listOf(
-                Manifest.permission.READ_CONTACTS,
-                Manifest.permission.WRITE_CONTACTS,
-                Manifest.permission.GET_ACCOUNTS
-            ),
+            "Contacts" to listOf("android.permission.READ_CONTACTS", "android.permission.WRITE_CONTACTS"),
             "SMS / Phone" to listOf(
-                Manifest.permission.READ_SMS,
-                Manifest.permission.SEND_SMS,
-                Manifest.permission.RECEIVE_SMS,
-                Manifest.permission.READ_CALL_LOG,
-                Manifest.permission.CALL_PHONE,
-                Manifest.permission.READ_PHONE_STATE
+                "android.permission.READ_SMS",
+                "android.permission.SEND_SMS",
+                "android.permission.CALL_PHONE",
+                "android.permission.READ_CALL_LOG"
             ),
             "Storage / Media" to listOf(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                "android.permission.READ_EXTERNAL_STORAGE",
+                "android.permission.WRITE_EXTERNAL_STORAGE",
                 "android.permission.READ_MEDIA_IMAGES",
-                "android.permission.READ_MEDIA_VIDEO",
-                "android.permission.READ_MEDIA_AUDIO"
+                "android.permission.READ_MEDIA_VIDEO"
             )
         )
 
-        val lines = mutableListOf<String>()
-        for ((groupName, perms) in groups) {
-            val requested = perms.filter { it in statusByPerm }
-            if (requested.isEmpty()) continue
-            val anyGranted = requested.any { statusByPerm[it] == true }
-            val state = if (anyGranted) "GRANTED" else "Not granted"
-            lines.add("$groupName: $state")
-        }
-
-        val message = if (lines.isEmpty()) {
-            "No sensitive permissions (Camera, Microphone, Location, Contacts, SMS/Phone, Storage) requested."
-        } else {
-            lines.joinToString("\n")
-        }
+        val summary = buildString {
+            var any = false
+            for ((name, perms) in groups) {
+                val hasReq = perms.any { it in requested }
+                if (!hasReq) continue
+                any = true
+                val isGranted = perms.any { it in granted }
+                append(if (isGranted) "● " else "○ ")
+                append(name)
+                append(if (isGranted) " — GRANTED\n" else " — Not granted\n")
+            }
+            if (!any) append("No sensitive permissions requested.")
+        }.trim()
 
         AlertDialog.Builder(this)
             .setTitle("Permissions: ${app.label}")
-            .setMessage(message)
+            .setMessage(summary)
             .setPositiveButton("Manage in App Info") { _, _ -> openAppInfo(app.packageName) }
             .setNegativeButton("Close", null)
             .show()
@@ -875,14 +884,10 @@ class MainActivity : Activity() {
 
     private fun uninstallApp(packageName: String) {
         val intent = Intent(Intent.ACTION_DELETE).apply {
-            data = Uri.fromParts("package", packageName, null)
+            data = Uri.parse("package:$packageName")
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        try {
-            startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Could not launch uninstaller", Toast.LENGTH_SHORT).show()
-        }
+        startActivity(intent)
     }
 
     private fun hideKeyboard() {

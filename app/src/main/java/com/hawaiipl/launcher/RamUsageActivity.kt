@@ -1,127 +1,247 @@
 package com.hawaiipl.launcher
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlertDialog
+import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.Process
+import android.provider.Settings
+import android.view.View
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 
 class RamUsageActivity : Activity() {
 
-    private lateinit var ramUpdatedText: TextView
-    private lateinit var ramListText: TextView
+    private lateinit var prefs: LauncherPrefs
+    private lateinit var headerText: TextView
+    private lateinit var summaryText: TextView
+    private lateinit var grantUsageButton: Button
+    private lateinit var rowsContainer: LinearLayout
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "hawaiipl-ram").apply { isDaemon = true }
-    }
-    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
-    private val pssRegex = Regex("^([0-9,]+)K:\\s+(\\S+)\\s+\\(pid.*$")
-
-    private var isFetching = false
+    private val pssLineRegex = Regex("^\\s*([0-9,]+)K:\\s+([^\\s(]+)")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_ram_usage)
 
-        ramUpdatedText = findViewById(R.id.ramUpdatedText)
-        ramListText = findViewById(R.id.ramListText)
+        prefs = LauncherPrefs(this)
+        headerText = findViewById(R.id.ramHeaderText)
+        summaryText = findViewById(R.id.ramSummaryText)
+        grantUsageButton = findViewById(R.id.ramGrantUsageButton)
+        rowsContainer = findViewById(R.id.ramRowsContainer)
 
-        findViewById<Button>(R.id.refreshRamButton).setOnClickListener {
-            loadRamUsage()
+        findViewById<Button>(R.id.ramRefreshButton).setOnClickListener { refreshData() }
+        grantUsageButton.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        loadRamUsage()
+    override fun onResume() {
+        super.onResume()
+        prefs.invalidateCache()
+        refreshData()
     }
 
-    override fun onDestroy() {
-        executor.shutdownNow()
-        super.onDestroy()
-    }
+    private fun refreshData() {
+        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val totalMb = mi.totalMem / (1024L * 1024L)
+        val availMb = mi.availMem / (1024L * 1024L)
+        val usedMb = (totalMb - availMb).coerceAtLeast(0L)
 
-    private fun loadRamUsage() {
-        if (isFetching) return
-        if (!GameBooster.hasPermission()) {
-            ramUpdatedText.text = "Shizuku required"
-            ramListText.text =
-                "Per-app RAM usage requires Shizuku.\n\n" +
-                "1. Start Shizuku.\n" +
-                "2. Open Launcher Settings → Enable Game Boost (grants Shizuku permission).\n" +
-                "3. Return here and tap Refresh."
-            return
-        }
+        if (GameBooster.hasPermission()) {
+            grantUsageButton.visibility = View.GONE
+            headerText.text = "Updated $timeStr (Live RAM via Shizuku)"
+            summaryText.text = "Device RAM: ${usedMb} MB used / ${totalMb} MB total (${availMb} MB free)\nReading per-app PSS…"
+            rowsContainer.removeAllViews()
 
-        isFetching = true
-        ramUpdatedText.text = "Sampling dumpsys meminfo…"
-        val pm = applicationContext.packageManager
-
-        executor.execute {
-            val raw = GameBooster.runShellOutput("dumpsys meminfo", timeoutSeconds = 6L)
-            val resultText = if (raw == null) {
-                "Could not read dumpsys meminfo. Make sure Shizuku is running."
-            } else {
-                parseMeminfo(raw, pm)
-            }
-            mainHandler.post {
-                isFetching = false
-                if (!isFinishing && !isDestroyed) {
-                    ramUpdatedText.text = "Updated ${timeFormat.format(Date())} (Total PSS)"
-                    ramListText.text = resultText
+            GameBooster.readMeminfoAsync { raw ->
+                if (raw == null) {
+                    renderZeroShizukuFallback(timeStr, usedMb, totalMb, availMb)
+                    return@readMeminfoAsync
                 }
+                renderShizukuMeminfo(raw, usedMb, totalMb, availMb)
             }
+        } else {
+            renderZeroShizukuFallback(timeStr, usedMb, totalMb, availMb)
         }
     }
 
-    private fun parseMeminfo(raw: String, pm: android.content.pm.PackageManager): String {
-        val byPkgKb = LinkedHashMap<String, Long>()
+    private fun renderShizukuMeminfo(raw: String, usedMb: Long, totalMb: Long, availMb: Long) {
+        val byPkg = LinkedHashMap<String, Long>()
         var inSection = false
+        var procCount = 0
 
         for (line in raw.lineSequence()) {
-            val trimmed = line.trim()
-            if (trimmed.startsWith("Total PSS by process:")) {
+            if (line.contains("Total PSS by process:")) {
                 inSection = true
                 continue
             }
             if (inSection) {
-                if (trimmed.isEmpty() || trimmed.startsWith("Total PSS by ")) {
+                if (line.isBlank() || line.contains("Total PSS by OOM") || line.contains("Total PSS by category")) {
                     break
                 }
-                val match = pssRegex.matchEntire(trimmed) ?: continue
-                val kb = match.groupValues[1].replace(",", "").toLongOrNull() ?: continue
-                val procName = match.groupValues[2]
-                val basePkg = procName.substringBefore(':')
-                byPkgKb[basePkg] = (byPkgKb[basePkg] ?: 0L) + kb
+                val m = pssLineRegex.find(line) ?: continue
+                val kb = m.groupValues[1].replace(",", "").toLongOrNull() ?: continue
+                val proc = m.groupValues[2].substringBefore(':')
+                byPkg[proc] = (byPkg[proc] ?: 0L) + kb
+                procCount++
             }
         }
 
-        if (byPkgKb.isEmpty()) {
-            return "No process memory entries parsed."
+        val sorted = byPkg.entries.sortedByDescending { it.value }.take(45)
+        val sumMb = byPkg.values.sum() / 1024L
+        summaryText.text = "Device: ${usedMb}/${totalMb} MB (${availMb} MB free) | Tracked: $procCount procs (${sumMb} MB)\nTap any app to Pause, Force Stop, or open App Info."
+        rowsContainer.removeAllViews()
+
+        val paused = prefs.getPausedPackages()
+        sorted.forEachIndexed { idx, (pkg, kb) ->
+            val mb = kb / 1024.0
+            val label = resolveLabel(pkg)
+            val pausedTag = if (pkg in paused) " [PAUSED]" else ""
+            val lineText = String.format(Locale.US, "%2d. %6.1f MB  %s%s", idx + 1, mb, label, pausedTag)
+            addInteractiveRow(pkg, label, lineText, isShizukuMode = true)
+        }
+    }
+
+    private fun renderZeroShizukuFallback(timeStr: String, usedMb: Long, totalMb: Long, availMb: Long) {
+        headerText.text = "Updated $timeStr (Zero-Shizuku Mode)"
+        rowsContainer.removeAllViews()
+
+        if (!hasUsageStatsPermission()) {
+            grantUsageButton.visibility = View.VISIBLE
+            summaryText.text = "Device RAM: ${usedMb} MB used / ${totalMb} MB total (${availMb} MB free)\n" +
+                "Shizuku is offline. Grant one-time Usage Access below to see recently active apps offline without Shizuku."
+            return
         }
 
-        val sorted = byPkgKb.entries.sortedByDescending { it.value }
-        val totalMb = sorted.sumOf { it.value } / 1024.0
+        grantUsageButton.visibility = View.GONE
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val now = System.currentTimeMillis()
+        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 24L * 3600L * 1000L, now)
+            ?: emptyList()
 
-        return buildString {
-            append(String.format(Locale.US, "Processes tracked: %d | Sum: %.0f MB\n\n", sorted.size, totalMb))
-            for ((idx, entry) in sorted.take(40).withIndex()) {
-                val pkg = entry.key
-                val mb = entry.value / 1024.0
-                val label = try {
-                    val ai = pm.getApplicationInfo(pkg, 0)
-                    pm.getApplicationLabel(ai).toString()
-                } catch (_: Exception) {
-                    pkg
+        val latestByPkg = LinkedHashMap<String, Long>()
+        for (s in stats) {
+            if (s.lastTimeUsed <= 0L || s.packageName == packageName) continue
+            val prev = latestByPkg[s.packageName] ?: 0L
+            if (s.lastTimeUsed > prev) latestByPkg[s.packageName] = s.lastTimeUsed
+        }
+
+        val sorted = latestByPkg.entries.sortedByDescending { it.value }.take(40)
+        summaryText.text = "Device RAM: ${usedMb}/${totalMb} MB (${availMb} MB free)\n" +
+            "Recently active apps (last 24h, offline). Tap any app to Pause or Force Stop."
+
+        val paused = prefs.getPausedPackages()
+        sorted.forEachIndexed { idx, (pkg, lastUsed) ->
+            val label = resolveLabel(pkg)
+            val ago = formatAgo(now - lastUsed)
+            val pausedTag = if (pkg in paused) " [PAUSED]" else ""
+            val lineText = String.format(Locale.US, "%2d. %-8s  %s%s", idx + 1, ago, label, pausedTag)
+            addInteractiveRow(pkg, label, lineText, isShizukuMode = false)
+        }
+    }
+
+    private fun addInteractiveRow(pkg: String, label: String, text: String, isShizukuMode: Boolean) {
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(8, 16, 8, 16)
+            if (pkg in prefs.getPausedPackages()) {
+                setTextColor(Color.parseColor("#AAAAAA"))
+            }
+            setOnClickListener { showRowActions(pkg, label, isShizukuMode) }
+        }
+        rowsContainer.addView(tv)
+    }
+
+    private fun showRowActions(pkg: String, label: String, isShizukuMode: Boolean) {
+        val isPaused = prefs.isPaused(pkg)
+        val pauseLabel = if (isPaused) "Resume app" else "Pause app (Offline)"
+        val options = if (isShizukuMode) {
+            arrayOf(pauseLabel, "Force Stop now (Shizuku)", "Open App Info")
+        } else {
+            arrayOf(pauseLabel, "Open App Info (Force Stop)")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setItems(options) { _, which ->
+                when {
+                    which == 0 -> {
+                        val nowPaused = prefs.togglePaused(pkg)
+                        if (nowPaused && GameBooster.hasPermission()) {
+                            GameBooster.forceStopAsync(pkg) { refreshData() }
+                        } else {
+                            refreshData()
+                        }
+                        Toast.makeText(
+                            this,
+                            if (nowPaused) "Paused $label" else "Resumed $label",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    isShizukuMode && which == 1 -> {
+                        GameBooster.forceStopAsync(pkg) { ok ->
+                            Toast.makeText(
+                                this,
+                                if (ok) "Force-stopped $label" else "Could not stop $label",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            refreshData()
+                        }
+                    }
+                    else -> {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", pkg, null)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        })
+                    }
                 }
-                append(String.format(Locale.US, "%2d. %6.1f MB  %s\n", idx + 1, mb, label))
             }
-        }.trimEnd()
+            .show()
+    }
+
+    private fun hasUsageStatsPermission(): Boolean {
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        @Suppress("DEPRECATION")
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            packageName
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun resolveLabel(pkg: String): String {
+        return try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+    }
+
+    private fun formatAgo(diffMs: Long): String {
+        val mins = (diffMs / 60_000L).coerceAtLeast(0L)
+        return when {
+            mins < 1 -> "just now"
+            mins < 60 -> "${mins}m ago"
+            else -> "${mins / 60}h ago"
+        }
     }
 }

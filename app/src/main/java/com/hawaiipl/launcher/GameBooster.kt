@@ -14,9 +14,7 @@ object GameBooster {
 
     const val SHIZUKU_PERMISSION_REQUEST_CODE = 3001
 
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "hawaiipl-shizuku").apply { isDaemon = true }
-    }
+    private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val safePkgRegex = Regex("^[a-zA-Z0-9._]+$")
 
@@ -68,8 +66,6 @@ object GameBooster {
         }
     }
 
-    fun isProtectedPackage(packageName: String): Boolean = packageName in NEVER_TOUCH
-
     fun boostAsync(context: Context, targetPackage: String, onComplete: () -> Unit) {
         val appContext = context.applicationContext
         executor.execute {
@@ -103,7 +99,7 @@ object GameBooster {
                         append("pm trim-caches 128G\n")
                     }
 
-                    runShellOutput(script, timeoutSeconds = 4L)
+                    runShizukuShell(script, 6)
                 }
             } catch (_: Throwable) {
             } finally {
@@ -112,69 +108,64 @@ object GameBooster {
         }
     }
 
-    fun pauseAppAsync(packageName: String, onResult: (Boolean, String) -> Unit) {
-        if (!safePkgRegex.matches(packageName)) {
-            onResult(false, "Invalid package name")
-            return
-        }
-        if (packageName in NEVER_TOUCH) {
-            onResult(false, "Protected system package cannot be paused")
-            return
-        }
-        if (!hasPermission()) {
-            onResult(false, "Shizuku not running or not granted")
+    /**
+     * Force-stops a single package via Shizuku without disabling it (safe even if Shizuku stops later).
+     */
+    fun forceStopAsync(packageName: String, onComplete: (Boolean) -> Unit) {
+        if (!safePkgRegex.matches(packageName) || packageName in NEVER_TOUCH) {
+            mainHandler.post { onComplete(false) }
             return
         }
         executor.execute {
-            val res = runShellWithExit(
-                "pm disable-user --user 0 $packageName 2>&1 && am force-stop $packageName 2>&1",
-                timeoutSeconds = 4L
-            )
-            val ok = res != null && (res.first == 0 || res.second.contains("disabled", ignoreCase = true))
-            val msg = if (ok) "Paused" else (res?.second?.trim()?.ifEmpty { "Failed to pause app" } ?: "Shizuku unavailable")
-            mainHandler.post { onResult(ok, msg) }
-        }
-    }
-
-    fun resumeAppAsync(packageName: String, onResult: (Boolean, String) -> Unit) {
-        if (!safePkgRegex.matches(packageName)) {
-            onResult(false, "Invalid package name")
-            return
-        }
-        if (!hasPermission()) {
-            onResult(false, "Shizuku not running or not granted")
-            return
-        }
-        executor.execute {
-            val res = runShellWithExit("pm enable --user 0 $packageName 2>&1", timeoutSeconds = 4L)
-            val ok = res != null && (res.first == 0 || res.second.contains("enabled", ignoreCase = true))
-            val msg = if (ok) "Resumed" else (res?.second?.trim()?.ifEmpty { "Failed to resume app" } ?: "Shizuku unavailable")
-            mainHandler.post { onResult(ok, msg) }
-        }
-    }
-
-    fun runShellOutput(script: String, timeoutSeconds: Long = 5L): String? {
-        return runShellWithExit(script, timeoutSeconds)?.second
-    }
-
-    private fun runShellWithExit(script: String, timeoutSeconds: Long): Pair<Int, String>? {
-        if (!hasPermission()) return null
-        return try {
-            val process = createShizukuProcess(script)
-            try {
-                val out = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-                val code = if (finished) process.exitValue() else -1
-                code to out
-            } finally {
-                process.destroy()
+            val ok = try {
+                if (!hasPermission()) false
+                else runShizukuShell("am force-stop $packageName 2>&1", 4).first == 0
+            } catch (_: Throwable) {
+                false
             }
-        } catch (_: Throwable) {
-            null
+            mainHandler.post { onComplete(ok) }
         }
     }
 
-    private fun createShizukuProcess(script: String): Process {
+    /**
+     * Re-enables a legacy OS-disabled package via Shizuku.
+     */
+    fun resumeAppAsync(packageName: String, onComplete: (Boolean, String) -> Unit) {
+        if (!safePkgRegex.matches(packageName)) {
+            mainHandler.post { onComplete(false, "Invalid package") }
+            return
+        }
+        executor.execute {
+            val result = try {
+                if (!hasPermission()) {
+                    false to "Shizuku unavailable"
+                } else {
+                    val (code, out) = runShizukuShell("pm enable --user 0 $packageName 2>&1", 5)
+                    (code == 0) to out.ifBlank { if (code == 0) "Enabled" else "Exit $code" }
+                }
+            } catch (t: Throwable) {
+                false to (t.message ?: "Error")
+            }
+            mainHandler.post { onComplete(result.first, result.second) }
+        }
+    }
+
+    fun readMeminfoAsync(onComplete: (String?) -> Unit) {
+        executor.execute {
+            val output = try {
+                if (!hasPermission()) null
+                else {
+                    val (code, out) = runShizukuShell("dumpsys meminfo", 8)
+                    if (code == 0 && out.isNotBlank()) out else null
+                }
+            } catch (_: Throwable) {
+                null
+            }
+            mainHandler.post { onComplete(output) }
+        }
+    }
+
+    private fun runShizukuShell(script: String, timeoutSec: Long): Pair<Int, String> {
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
@@ -182,6 +173,14 @@ object GameBooster {
             String::class.java
         )
         method.isAccessible = true
-        return method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+        val process = method.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+        return try {
+            val out = process.inputStream.bufferedReader().use { it.readText() }
+            val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
+            val code = if (finished) process.exitValue() else -1
+            code to out.trim()
+        } finally {
+            process.destroy()
+        }
     }
 }

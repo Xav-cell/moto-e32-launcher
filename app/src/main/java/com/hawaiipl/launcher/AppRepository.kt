@@ -10,9 +10,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 
 object AppRepository {
+    private const val CACHE_FILENAME = "app_list_cache_v1.json"
+
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
@@ -35,6 +40,68 @@ object AppRepository {
     private val pendingCallbacks = mutableListOf<(List<AppEntry>) -> Unit>()
 
     fun getShortcutInfo(shortcutKey: String): ShortcutInfo? = shortcutInfoMap[shortcutKey]
+
+    /**
+     * Synchronous <5 ms disk cache read for Frame-1 cold start (prevents blank / web-only flash).
+     */
+    fun loadCachedSync(context: Context): List<AppEntry> {
+        cachedApps?.let { return it }
+        val file = File(context.applicationContext.filesDir, CACHE_FILENAME)
+        if (!file.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            val list = ArrayList<AppEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val pkg = o.optString("p", "")
+                val label = o.optString("l", "")
+                if (pkg.isEmpty() || label.isEmpty()) continue
+                val isPin = o.optBoolean("s", false)
+                list.add(
+                    AppEntry(
+                        packageName = pkg,
+                        activityName = o.optString("a", ""),
+                        label = label,
+                        suggestedCategory = o.optString("c", "").ifEmpty { null },
+                        isPinnedShortcut = isPin,
+                        shortcutPkg = o.optString("sp", "").ifEmpty { null },
+                        shortcutId = o.optString("si", "").ifEmpty { null }
+                    )
+                )
+            }
+            if (list.isNotEmpty() && cachedApps == null) {
+                cachedApps = list
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveDiskCache(appContext: Context, list: List<AppEntry>) {
+        try {
+            val arr = JSONArray()
+            for (e in list) {
+                if (e.isWebShortcut) continue
+                arr.put(JSONObject().apply {
+                    put("p", e.packageName)
+                    put("a", e.activityName)
+                    put("l", e.label)
+                    if (e.suggestedCategory != null) put("c", e.suggestedCategory)
+                    if (e.isPinnedShortcut) {
+                        put("s", true)
+                        if (e.shortcutPkg != null) put("sp", e.shortcutPkg)
+                        if (e.shortcutId != null) put("si", e.shortcutId)
+                    }
+                })
+            }
+            val tmp = File(appContext.filesDir, "$CACHE_FILENAME.tmp")
+            val target = File(appContext.filesDir, CACHE_FILENAME)
+            tmp.writeText(arr.toString(), Charsets.UTF_8)
+            tmp.renameTo(target)
+        } catch (_: Exception) {
+        }
+    }
 
     fun loadApps(context: Context, forceReload: Boolean = false, callback: (List<AppEntry>) -> Unit) {
         val existing = cachedApps
@@ -157,7 +224,7 @@ object AppRepository {
 
                 shortcutInfoMap = newShortcutMap
                 cachedApps = finalList
-            } catch (_: Throwable) {
+                saveDiskCache(appContext, finalList)
             } finally {
                 val callbacksToRun: List<(List<AppEntry>) -> Unit>
                 synchronized(lock) {
@@ -165,10 +232,9 @@ object AppRepository {
                     pendingCallbacks.clear()
                     isLoading = false
                 }
-                val delivered = finalList
                 mainHandler.post {
                     for (cb in callbacksToRun) {
-                        cb(delivered)
+                        cb(finalList)
                     }
                 }
             }
@@ -202,8 +268,10 @@ object AppRepository {
         return wasPending
     }
 
+    /**
+     * Keeps cachedApps visible while flagging a silent background refresh (zero blank flash).
+     */
     fun invalidate() {
-        cachedApps = null
         reloadPending = true
     }
 }

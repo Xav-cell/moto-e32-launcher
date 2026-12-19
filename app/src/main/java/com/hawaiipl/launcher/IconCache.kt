@@ -13,10 +13,13 @@ import android.os.Looper
 import android.os.Process
 import android.util.LruCache
 import android.widget.ImageView
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 object IconCache {
-    private const val MAX_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB cap for low-RAM hardware
+    private const val MAX_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB RAM cap
+    private const val DISK_DIR_NAME = "icon_cache_v1"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newFixedThreadPool(3) { r ->
@@ -26,10 +29,29 @@ object IconCache {
         }, "hawaiipl-icon").apply { isDaemon = true }
     }
 
+    @Volatile
+    private var diskCacheDir: File? = null
+
     private val cache = object : LruCache<String, BitmapDrawable>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: BitmapDrawable): Int {
             return value.bitmap?.allocationByteCount ?: 1024
         }
+    }
+
+    private fun getDiskDir(appContext: Context): File {
+        diskCacheDir?.let { return it }
+        val dir = File(appContext.cacheDir, DISK_DIR_NAME)
+        if (!dir.exists()) dir.mkdirs()
+        diskCacheDir = dir
+        return dir
+    }
+
+    private fun safePrefix(packageName: String): String =
+        packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+
+    private fun diskFileFor(appContext: Context, packageName: String, activityName: String, sizePx: Int): File {
+        val hash = "$activityName@$sizePx".hashCode().toUInt().toString(16)
+        return File(getDiskDir(appContext), "${safePrefix(packageName)}__$hash.png")
     }
 
     fun loadIcon(
@@ -54,19 +76,35 @@ object IconCache {
         val resources = appContext.resources
 
         executor.execute {
-            // Skip work immediately if RecyclerView already recycled this ImageView
             if (target.tag != key) return@execute
 
             val alreadyCached = cache.get(key)
             if (alreadyCached != null) {
                 mainHandler.post {
-                    if (target.tag == key) {
-                        target.setImageDrawable(alreadyCached)
-                    }
+                    if (target.tag == key) target.setImageDrawable(alreadyCached)
                 }
                 return@execute
             }
 
+            // Fast disk cache hit (~1 ms vs APK adaptive icon inflation)
+            val diskFile = diskFileFor(appContext, packageName, activityName, sizePx)
+            if (diskFile.exists()) {
+                val diskBmp = try {
+                    BitmapFactory.decodeFile(diskFile.absolutePath)
+                } catch (_: Exception) {
+                    null
+                }
+                if (diskBmp != null) {
+                    val bd = BitmapDrawable(resources, diskBmp)
+                    cache.put(key, bd)
+                    mainHandler.post {
+                        if (target.tag == key) target.setImageDrawable(bd)
+                    }
+                    return@execute
+                }
+            }
+
+            var isFallback = false
             val drawable = try {
                 when {
                     packageName.startsWith(WebShortcut.WEB_PREFIX) -> {
@@ -78,6 +116,7 @@ object IconCache {
                             if (scaled !== rawBmp) rawBmp.recycle()
                             BitmapDrawable(resources, scaled)
                         } else {
+                            isFallback = true
                             renderFallback(appContext, android.R.drawable.ic_menu_compass, sizePx)
                         }
                     }
@@ -106,6 +145,7 @@ object IconCache {
                         if (raw != null) {
                             renderDrawable(resources, raw, sizePx)
                         } else {
+                            isFallback = true
                             renderFallback(appContext, android.R.drawable.ic_menu_compass, sizePx)
                         }
                     }
@@ -122,15 +162,25 @@ object IconCache {
                         if (raw != null) {
                             renderDrawable(resources, raw, sizePx)
                         } else {
+                            isFallback = true
                             renderFallback(appContext, android.R.drawable.sym_def_app_icon, sizePx)
                         }
                     }
                 }
             } catch (_: Exception) {
+                isFallback = true
                 renderFallback(appContext, android.R.drawable.sym_def_app_icon, sizePx)
             }
 
             cache.put(key, drawable)
+            if (!isFallback) {
+                try {
+                    FileOutputStream(diskFile).use { fos ->
+                        drawable.bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+                    }
+                } catch (_: Exception) {
+                }
+            }
             mainHandler.post {
                 if (target.tag == key) {
                     target.setImageDrawable(drawable)
@@ -160,9 +210,15 @@ object IconCache {
     fun evict(packageName: String) {
         val prefix = "$packageName/"
         for (key in cache.snapshot().keys) {
-            if (key.startsWith(prefix)) {
-                cache.remove(key)
+            if (key.startsWith(prefix)) cache.remove(key)
+        }
+        val dir = diskCacheDir ?: return
+        val filePrefix = "${safePrefix(packageName)}__"
+        try {
+            dir.listFiles()?.forEach { f ->
+                if (f.name.startsWith(filePrefix)) f.delete()
             }
+        } catch (_: Exception) {
         }
     }
 
