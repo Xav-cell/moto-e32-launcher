@@ -713,8 +713,13 @@ class MainActivity : Activity() {
             Toast.makeText(this, "${app.label} is a protected system app", Toast.LENGTH_SHORT).show()
             return
         }
+        if (!GameBooster.isShizukuRunning()) {
+            Toast.makeText(this, "Start Shizuku first to pause apps", Toast.LENGTH_LONG).show()
+            return
+        }
         if (!GameBooster.hasPermission()) {
-            Toast.makeText(this, "Pause app requires Shizuku — enable in Settings", Toast.LENGTH_LONG).show()
+            GameBooster.requestPermission()
+            Toast.makeText(this, "Grant Shizuku permission, then tap Pause app again", Toast.LENGTH_LONG).show()
             return
         }
         AlertDialog.Builder(this)

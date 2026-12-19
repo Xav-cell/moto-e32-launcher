@@ -126,12 +126,12 @@ object GameBooster {
             return
         }
         executor.execute {
-            val out = runShellOutput(
-                "pm disable-user --user 0 $packageName && am force-stop $packageName",
+            val res = runShellWithExit(
+                "pm disable-user --user 0 $packageName 2>&1 && am force-stop $packageName 2>&1",
                 timeoutSeconds = 4L
             )
-            val ok = out != null && (out.contains("disabled", ignoreCase = true) || out.isBlank())
-            val msg = if (ok) "Paused" else (out?.trim()?.ifEmpty { "Failed to pause app" } ?: "Shizuku unavailable")
+            val ok = res != null && (res.first == 0 || res.second.contains("disabled", ignoreCase = true))
+            val msg = if (ok) "Paused" else (res?.second?.trim()?.ifEmpty { "Failed to pause app" } ?: "Shizuku unavailable")
             mainHandler.post { onResult(ok, msg) }
         }
     }
@@ -146,42 +146,26 @@ object GameBooster {
             return
         }
         executor.execute {
-            val out = runShellOutput("pm enable --user 0 $packageName", timeoutSeconds = 4L)
-            val ok = out != null && (out.contains("enabled", ignoreCase = true) || out.isBlank())
-            val msg = if (ok) "Resumed" else (out?.trim()?.ifEmpty { "Failed to resume app" } ?: "Shizuku unavailable")
+            val res = runShellWithExit("pm enable --user 0 $packageName 2>&1", timeoutSeconds = 4L)
+            val ok = res != null && (res.first == 0 || res.second.contains("enabled", ignoreCase = true))
+            val msg = if (ok) "Resumed" else (res?.second?.trim()?.ifEmpty { "Failed to resume app" } ?: "Shizuku unavailable")
             mainHandler.post { onResult(ok, msg) }
         }
     }
 
-    fun listPausedPackagesAsync(onResult: (List<String>?) -> Unit) {
-        if (!hasPermission()) {
-            mainHandler.post { onResult(null) }
-            return
-        }
-        executor.execute {
-            val out = runShellOutput("pm list packages -d", timeoutSeconds = 4L)
-            val list = out?.lineSequence()
-                ?.map { it.trim() }
-                ?.filter { it.startsWith("package:") }
-                ?.map { it.removePrefix("package:").trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.toList()
-            mainHandler.post { onResult(list) }
-        }
+    fun runShellOutput(script: String, timeoutSeconds: Long = 5L): String? {
+        return runShellWithExit(script, timeoutSeconds)?.second
     }
 
-    /**
-     * Runs a shell command via Shizuku on the calling background thread.
-     * Returns stdout (or null if Shizuku is unavailable).
-     */
-    fun runShellOutput(script: String, timeoutSeconds: Long = 5L): String? {
+    private fun runShellWithExit(script: String, timeoutSeconds: Long): Pair<Int, String>? {
         if (!hasPermission()) return null
         return try {
             val process = createShizukuProcess(script)
             try {
                 val out = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-                out
+                val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+                val code = if (finished) process.exitValue() else -1
+                code to out
             } finally {
                 process.destroy()
             }
