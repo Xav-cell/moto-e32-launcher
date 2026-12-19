@@ -28,15 +28,18 @@ object GameBooster {
         "com.hawaiipl.launcher",
         "moe.shizuku.privileged.api",
         "com.termux",
-        "com.android.vending",
         "com.android.permissioncontroller",
         "com.google.android.gms",
         "com.google.android.gsf",
         "com.android.bluetooth",
         "com.android.nfc",
         "com.mediatek.ims",
-        "com.mediatek.telephony"
+        "com.mediatek.telephony",
+        "com.motorola.launcher3",
+        "com.google.android.googlequicksearchbox"
     )
+
+    fun isProtected(packageName: String): Boolean = packageName in NEVER_TOUCH
 
     fun isShizukuRunning(): Boolean {
         return try {
@@ -109,8 +112,45 @@ object GameBooster {
     }
 
     /**
-     * Force-stops a single package via Shizuku without disabling it (safe even if Shizuku stops later).
+     * Smart Pause via Shizuku:
+     * - System apps (e.g. Play Store, Gmail): pm disable-user + am force-stop (0 MB RAM, always re-enableable in App Info offline).
+     * - User-installed apps (e.g. Instagram): deny background ops + restricted bucket + am force-stop (0 MB RAM, never stranded offline).
      */
+    fun smartPauseAsync(context: Context, packageName: String, onComplete: (Boolean, String) -> Unit) {
+        if (!safePkgRegex.matches(packageName) || packageName in NEVER_TOUCH) {
+            mainHandler.post { onComplete(false, "Protected system app") }
+            return
+        }
+        val appContext = context.applicationContext
+        executor.execute {
+            val result = try {
+                if (!hasPermission()) {
+                    false to "Shizuku offline"
+                } else {
+                    val isSystem = try {
+                        val ai = appContext.packageManager.getApplicationInfo(packageName, 0)
+                        (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    } catch (_: Exception) {
+                        false
+                    }
+                    val script = if (isSystem) {
+                        "pm disable-user --user 0 $packageName 2>&1; am force-stop $packageName 2>&1"
+                    } else {
+                        "cmd appops set $packageName RUN_IN_BACKGROUND deny 2>&1; " +
+                            "cmd appops set $packageName RUN_ANY_IN_BACKGROUND deny 2>&1; " +
+                            "am set-standby-bucket $packageName restricted 2>&1; " +
+                            "am force-stop $packageName 2>&1"
+                    }
+                    val (code, _) = runShizukuShell(script, 6)
+                    (code == 0) to if (isSystem) "Disabled & stopped (0 MB)" else "Stopped & background blocked"
+                }
+            } catch (t: Throwable) {
+                false to (t.message ?: "Error")
+            }
+            mainHandler.post { onComplete(result.first, result.second) }
+        }
+    }
+
     fun forceStopAsync(packageName: String, onComplete: (Boolean) -> Unit) {
         if (!safePkgRegex.matches(packageName) || packageName in NEVER_TOUCH) {
             mainHandler.post { onComplete(false) }
@@ -128,7 +168,7 @@ object GameBooster {
     }
 
     /**
-     * Re-enables a legacy OS-disabled package via Shizuku.
+     * Restores both OS-disabled system apps and background-restricted user apps when Shizuku is active.
      */
     fun resumeAppAsync(packageName: String, onComplete: (Boolean, String) -> Unit) {
         if (!safePkgRegex.matches(packageName)) {
@@ -140,8 +180,12 @@ object GameBooster {
                 if (!hasPermission()) {
                     false to "Shizuku unavailable"
                 } else {
-                    val (code, out) = runShizukuShell("pm enable --user 0 $packageName 2>&1", 5)
-                    (code == 0) to out.ifBlank { if (code == 0) "Enabled" else "Exit $code" }
+                    val script = "pm enable --user 0 $packageName 2>&1; " +
+                        "cmd appops set $packageName RUN_IN_BACKGROUND allow 2>&1; " +
+                        "cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow 2>&1; " +
+                        "am set-standby-bucket $packageName active 2>&1"
+                    val (code, out) = runShizukuShell(script, 6)
+                    (code == 0) to out.ifBlank { if (code == 0) "Resumed" else "Exit $code" }
                 }
             } catch (t: Throwable) {
                 false to (t.message ?: "Error")

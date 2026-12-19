@@ -10,6 +10,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.view.View
@@ -29,6 +31,7 @@ class RamUsageActivity : Activity() {
     private lateinit var grantUsageButton: Button
     private lateinit var rowsContainer: LinearLayout
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val pssLineRegex = Regex("^\\s*([0-9,]+)K:\\s+([^\\s(]+)")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,7 +107,7 @@ class RamUsageActivity : Activity() {
 
         val sorted = byPkg.entries.sortedByDescending { it.value }.take(45)
         val sumMb = byPkg.values.sum() / 1024L
-        summaryText.text = "Device: ${usedMb}/${totalMb} MB (${availMb} MB free) | Tracked: $procCount procs (${sumMb} MB)\nTap any app to Pause, Force Stop, or open App Info."
+        summaryText.text = "Device: ${usedMb}/${totalMb} MB (${availMb} MB free) | Tracked: $procCount procs (${sumMb} MB)\nTap any app to Pause (0 MB), Force Stop, or open App Info."
         rowsContainer.removeAllViews()
 
         val paused = prefs.getPausedPackages()
@@ -171,11 +174,11 @@ class RamUsageActivity : Activity() {
 
     private fun showRowActions(pkg: String, label: String, isShizukuMode: Boolean) {
         val isPaused = prefs.isPaused(pkg)
-        val pauseLabel = if (isPaused) "Resume app" else "Pause app (Offline)"
+        val pauseLabel = if (isPaused) "Resume app" else "Pause app"
         val options = if (isShizukuMode) {
             arrayOf(pauseLabel, "Force Stop now (Shizuku)", "Open App Info")
         } else {
-            arrayOf(pauseLabel, "Open App Info (Force Stop)")
+            arrayOf(pauseLabel, "Open App Info (Force Stop / Disable)")
         }
 
         AlertDialog.Builder(this)
@@ -183,26 +186,43 @@ class RamUsageActivity : Activity() {
             .setItems(options) { _, which ->
                 when {
                     which == 0 -> {
-                        val nowPaused = prefs.togglePaused(pkg)
-                        if (nowPaused && GameBooster.hasPermission()) {
-                            GameBooster.forceStopAsync(pkg) { refreshData() }
-                        } else {
-                            refreshData()
+                        if (!isPaused && GameBooster.isProtected(pkg)) {
+                            Toast.makeText(this, "$label is a protected system app", Toast.LENGTH_SHORT).show()
+                            return@setItems
                         }
-                        Toast.makeText(
-                            this,
-                            if (nowPaused) "Paused $label" else "Resumed $label",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        val nowPaused = prefs.togglePaused(pkg)
+                        if (nowPaused) {
+                            if (GameBooster.hasPermission()) {
+                                GameBooster.smartPauseAsync(this, pkg) { ok, msg ->
+                                    if (ok) AppRepository.invalidate()
+                                    Toast.makeText(this, if (ok) "$label: $msg" else "Paused $label", Toast.LENGTH_SHORT).show()
+                                    mainHandler.postDelayed({ refreshData() }, 400L)
+                                }
+                            } else {
+                                Toast.makeText(this, "Paused $label (offline)", Toast.LENGTH_SHORT).show()
+                                refreshData()
+                            }
+                        } else {
+                            if (GameBooster.hasPermission()) {
+                                GameBooster.resumeAppAsync(pkg) { ok, _ ->
+                                    if (ok) AppRepository.invalidate()
+                                    Toast.makeText(this, "Resumed $label", Toast.LENGTH_SHORT).show()
+                                    mainHandler.postDelayed({ refreshData() }, 400L)
+                                }
+                            } else {
+                                Toast.makeText(this, "Resumed $label", Toast.LENGTH_SHORT).show()
+                                refreshData()
+                            }
+                        }
                     }
                     isShizukuMode && which == 1 -> {
                         GameBooster.forceStopAsync(pkg) { ok ->
                             Toast.makeText(
                                 this,
-                                if (ok) "Force-stopped $label" else "Could not stop $label",
+                                if (ok) "Force-stopped $label" else "Protected or could not stop $label",
                                 Toast.LENGTH_SHORT
                             ).show()
-                            refreshData()
+                            mainHandler.postDelayed({ refreshData() }, 400L)
                         }
                     }
                     else -> {

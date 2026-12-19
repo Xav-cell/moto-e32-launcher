@@ -181,7 +181,6 @@ class MainActivity : Activity() {
             registerReceiver(packageChangeReceiver, filter)
         }
 
-        // Frame-1 instant load from disk cache before first render
         installedApps = AppRepository.loadCachedSync(this)
         updateHomeClock()
         refreshCategoryChips()
@@ -189,7 +188,6 @@ class MainActivity : Activity() {
         refreshDrawerList()
         refreshDock()
 
-        // Silent background refresh to pick up any installs/uninstalls
         loadApps(forceReload = true)
     }
 
@@ -459,6 +457,9 @@ class MainActivity : Activity() {
                     prefs.setPaused(app.packageName, false)
                     refreshDrawerList()
                     refreshDock()
+                    if (GameBooster.hasPermission()) {
+                        GameBooster.resumeAppAsync(app.packageName) { _, _ -> }
+                    }
                     launchRealApp(app)
                 }
                 .setNeutralButton("Force Stop (App Info)") { _, _ ->
@@ -739,19 +740,32 @@ class MainActivity : Activity() {
     }
 
     private fun togglePauseApp(app: AppEntry) {
+        if (!prefs.isPaused(app.packageName) && GameBooster.isProtected(app.packageName)) {
+            Toast.makeText(this, "${app.label} is a protected system app", Toast.LENGTH_SHORT).show()
+            return
+        }
         val nowPaused = prefs.togglePaused(app.packageName)
         refreshDrawerList()
         refreshDock()
         if (nowPaused) {
             if (GameBooster.hasPermission()) {
-                GameBooster.forceStopAsync(app.packageName) { stopped ->
-                    val msg = if (stopped) "Paused & stopped ${app.label}" else "Paused ${app.label}"
-                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                GameBooster.smartPauseAsync(this, app.packageName) { ok, msg ->
+                    if (ok) AppRepository.invalidate()
+                    Toast.makeText(
+                        this,
+                        if (ok) "Paused ${app.label} ($msg)" else "Paused ${app.label} (offline)",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } else {
                 Toast.makeText(this, "Paused ${app.label} (offline)", Toast.LENGTH_SHORT).show()
             }
         } else {
+            if (GameBooster.hasPermission()) {
+                GameBooster.resumeAppAsync(app.packageName) { ok, _ ->
+                    if (ok) AppRepository.invalidate()
+                }
+            }
             Toast.makeText(this, "Resumed ${app.label}", Toast.LENGTH_SHORT).show()
         }
     }
