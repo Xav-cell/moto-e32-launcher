@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var systemMonitorButton: Button
     private lateinit var settingsButton: Button
     private lateinit var homeClockContainer: LinearLayout
+    private lateinit var homeClockHitbox: LinearLayout
     private lateinit var homeClockText: TextView
     private lateinit var homeDateText: TextView
     private lateinit var drawerContainer: LinearLayout
@@ -111,6 +112,7 @@ class MainActivity : Activity() {
         systemMonitorButton = findViewById(R.id.systemMonitorButton)
         settingsButton = findViewById(R.id.settingsButton)
         homeClockContainer = findViewById(R.id.homeClockContainer)
+        homeClockHitbox = findViewById(R.id.homeClockHitbox)
         homeClockText = findViewById(R.id.homeClockText)
         homeDateText = findViewById(R.id.homeDateText)
         drawerContainer = findViewById(R.id.drawerContainer)
@@ -127,7 +129,7 @@ class MainActivity : Activity() {
         drawerRecycler.adapter = adapter
         drawerRecycler.itemAnimator = null
 
-        homeClockContainer.setOnClickListener { openClockApp() }
+        homeClockHitbox.setOnClickListener { openClockApp() }
 
         systemMonitorButton.setOnClickListener {
             startActivity(Intent(this, SystemMonitorActivity::class.java))
